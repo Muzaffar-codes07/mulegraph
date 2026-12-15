@@ -1,0 +1,36 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: mule
+      POSTGRES_PASSWORD: mule
+      POSTGRES_DB: mulegraph
+    ports: ["127.0.0.1:5434:5432"] # 5432 is often taken by a local PostgreSQL
+    volumes: ["pgdata:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mule -d mulegraph"]
+      interval: 3s
+      retries: 20
+
+  api:
+    build: { context: ., dockerfile: api/Dockerfile }
+    env_file: .env
+    ports: ["127.0.0.1:8000:8000"]
+    volumes: ["./data:/data:ro", "./results:/results:ro"]
+    depends_on:
+      db: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://localhost:8000/health')"]
+      interval: 3s
+      retries: 20
+
+  web:
+    build:
+      context: web
+      args: { VITE_API_URL: "${VITE_API_URL}" }
+    ports: ["127.0.0.1:8080:80"]
+    depends_on:
+      api: { condition: service_healthy }
+
+volumes:
+  pgdata:
