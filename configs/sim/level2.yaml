@@ -1,0 +1,15 @@
+level: 2
+seed: 42
+days: 45
+n_accounts: 20000
+n_banks: 8
+n_rings: 70
+start: "2026-06-01"
+camouflage: 0.25
+delay_median_min: 60.0
+hops_min: 2
+hops_max: 2
+split_min_paise: 1000000
+split_max_paise: 2000000
+mule_age_min_days: 1
+mule_age_max_days: 30
