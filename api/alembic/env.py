@@ -4,10 +4,12 @@ from logging.config import fileConfig
 from alembic import context
 from sqlalchemy import create_engine
 
+from api.app import models  # noqa: F401 - register all ORM tables
+from api.app.db import Base
+
 fileConfig(context.config.config_file_name)
 
-# Point this at the SQLAlchemy models' metadata once api/app/models.py exists.
-target_metadata = None
+target_metadata = Base.metadata
 
 engine = create_engine(os.environ["DATABASE_URL"])
 with engine.connect() as connection:
