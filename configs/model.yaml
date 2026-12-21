@@ -1,0 +1,21 @@
+# MuleGraph model settings (04 TRD, Models). All values are tunable: log any change in
+# MLflow or docs/report-notes. Keep in step with ModelConfig in mulegraph/models/hybrid.py.
+
+# GraphSAGE (MuleSAGE)
+hidden: 64              # layer-1 width: half from incoming payments, half from outgoing
+embed: 32               # embedding size, also what XGBoost receives
+lr: 0.001               # Adam
+max_epochs: 100
+patience: 10            # stop after this many epochs without a gain in validation PR-AUC
+train_every_hours: 6    # one training snapshot per 6 hours
+
+# Stacking: the GNN learns on the first 60% of training time, XGBoost on the rest,
+# so XGBoost never sees embeddings the GNN memorised.
+gnn_share: 0.6
+
+# XGBoost on embeddings + features
+xgb_max_depth: 6
+xgb_trees: 400
+xgb_lr: 0.05
+
+seed: 42
