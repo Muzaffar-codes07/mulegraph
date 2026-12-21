@@ -41,3 +41,9 @@
 - **B20 — NPCI Calibration Notebook (`notebooks/calibration.ipynb`):** Verified `level3_seed42` (1,152,486 payments) against NPCI UPI Product Statistics: mean ticket size ₹1,121.97 (within 20% of ₹1,400), P2P/P2M value split 59.8%/40.2% (within 1% of 60%/40%), and 24-hour diurnal curve (`r = 0.9994`, TVD `< 0.20`).
 - **B18 & Wk 9 Report (`docs/report/`):** Added project report outline (`docs/report/README.md`) and Saharsha's chapter drafts for Chapter 2 (UPI/NPCI/RBI context), Chapter 3 (System Analysis), Chapter 4 (System Design — Architecture, DFD, ER, Deployment), and Chapter 5 (Implementation).
 - **B33 & 09 Test Plan (`tests/sim/test_properties.py`, `tests/sim/test_simulator.py`, `scripts/perf_check.py`):** Added Hypothesis property-based invariant tests (`test_simulator_invariants`), `test_rings_cross_banks`, `test_sim_scale`, and `scripts/perf_check.py` for NFR-01 API latency verification.
+
+### Docker & Performance Verification (2026-12-21)
+- Built and started `docker compose up --build -d --wait` (`db`, `api`, `web` all healthy; `http://localhost:8080` returns `200`).
+- Loaded `level3_seed42` into PostgreSQL via `api.app.loader --level 3` (`20,000` accounts, `1,152,486` payments, `70` rings).
+- `scripts/perf_check.py` caught a >15s timeout on `POST /trace` caused by loading all ORM `PaymentRow` objects up to `as_of` into Python; optimized `api/app/routers/trace.py` to aggregate balances in SQL and query only the hop-by-hop frontier accounts in `(start_ts, cutoff]`.
+- Re-ran `scripts/perf_check.py --base-url http://127.0.0.1:8000`: all NFR-01 budgets passed (`GET /health` `0.017s`, `GET /alerts` `0.024s`, `GET /accounts/A000001` `0.032s`, `GET /complaints` `0.015s`, `POST /trace` `0.941s`).

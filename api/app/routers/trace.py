@@ -17,7 +17,7 @@ from types import SimpleNamespace
 import pandas as pd
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from api.app.auth import get_current_user
@@ -147,48 +147,70 @@ def trace_complaint(
 
     as_of = comp.reported_at
     window = timedelta(days=body.window_days)
+    trace_cutoff = min(as_of, src_txn.ts + window)
 
-    # Strictly respect as_of cutoff — never query payments after reported_at
-    pay_rows = (
-        db.execute(
-            select(PaymentRow)
-            .where(PaymentRow.level == target_level, PaymentRow.ts <= as_of)
-            .order_by(PaymentRow.ts, PaymentRow.txn_id)
+    acc_rows = db.execute(
+        select(AccountRow.account_id, AccountRow.bank_id, AccountRow.initial_balance_paise).where(
+            AccountRow.level == target_level
         )
-        .scalars()
-        .all()
-    )
-
-    payments_df = pd.DataFrame(
-        [
-            {
-                "txn_id": p.txn_id,
-                "ts": pd.Timestamp(p.ts),
-                "src_account": p.src_account,
-                "dst_account": p.dst_account,
-                "amount_paise": p.amount_paise,
-                "channel": p.channel,
-                "src_bank": p.src_bank,
-                "dst_bank": p.dst_bank,
-            }
-            for p in pay_rows
-        ]
-    )
-
-    acc_rows = (
-        db.execute(select(AccountRow).where(AccountRow.level == target_level)).scalars().all()
-    )
+    ).all()
     bank_map = {a.account_id: a.bank_id for a in acc_rows}
     balances = {a.account_id: int(a.initial_balance_paise) for a in acc_rows}
-    for p in pay_rows:
-        balances[p.src_account] = balances.get(p.src_account, 0) - int(p.amount_paise)
-        balances[p.dst_account] = balances.get(p.dst_account, 0) + int(p.amount_paise)
+
+    # Aggregate inflows/outflows up to as_of in SQL (avoids loading 1M+ rows into Python)
+    in_sums = db.execute(
+        select(PaymentRow.dst_account, func.sum(PaymentRow.amount_paise))
+        .where(PaymentRow.level == target_level, PaymentRow.ts <= as_of)
+        .group_by(PaymentRow.dst_account)
+    ).all()
+    for acc_id, tot in in_sums:
+        balances[acc_id] = balances.get(acc_id, 0) + int(tot)
+
+    out_sums = db.execute(
+        select(PaymentRow.src_account, func.sum(PaymentRow.amount_paise))
+        .where(PaymentRow.level == target_level, PaymentRow.ts <= as_of)
+        .group_by(PaymentRow.src_account)
+    ).all()
+    for acc_id, tot in out_sums:
+        balances[acc_id] = balances.get(acc_id, 0) - int(tot)
 
     trace_id = str(uuid.uuid4())[:8]
     engine_name = "integration_adapter"
 
     try:
         from mulegraph.trace import trace as engine_trace  # type: ignore[import-not-found]
+
+        pay_tuples = db.execute(
+            select(
+                PaymentRow.txn_id,
+                PaymentRow.ts,
+                PaymentRow.src_account,
+                PaymentRow.dst_account,
+                PaymentRow.amount_paise,
+                PaymentRow.channel,
+                PaymentRow.src_bank,
+                PaymentRow.dst_bank,
+            )
+            .where(
+                PaymentRow.level == target_level,
+                PaymentRow.ts > src_txn.ts,
+                PaymentRow.ts <= trace_cutoff,
+            )
+            .order_by(PaymentRow.ts, PaymentRow.txn_id)
+        ).all()
+        payments_df = pd.DataFrame(
+            pay_tuples,
+            columns=[
+                "txn_id",
+                "ts",
+                "src_account",
+                "dst_account",
+                "amount_paise",
+                "channel",
+                "src_bank",
+                "dst_bank",
+            ],
+        )
 
         complaint_obj = SimpleNamespace(
             complaint_id=comp.complaint_id,
@@ -235,6 +257,54 @@ def trace_complaint(
         lost_to_cashout = int(res.lost_to_cashout)
         untraced = int(res.untraced)
     except ImportError:
+        # Hop-by-hop SQL frontier query (respects as_of cutoff; avoids full-table load)
+        frontier_accounts = {src_txn.dst_account}
+        collected: list = []
+        seen_txns: set[int] = set()
+        for _ in range(body.max_hops):
+            if not frontier_accounts:
+                break
+            hop_rows = db.execute(
+                select(
+                    PaymentRow.txn_id,
+                    PaymentRow.ts,
+                    PaymentRow.src_account,
+                    PaymentRow.dst_account,
+                    PaymentRow.amount_paise,
+                    PaymentRow.channel,
+                    PaymentRow.src_bank,
+                    PaymentRow.dst_bank,
+                )
+                .where(
+                    PaymentRow.level == target_level,
+                    PaymentRow.src_account.in_(frontier_accounts),
+                    PaymentRow.ts > src_txn.ts,
+                    PaymentRow.ts <= trace_cutoff,
+                )
+                .order_by(PaymentRow.ts, PaymentRow.txn_id)
+            ).all()
+            next_frontier: set[str] = set()
+            for r in hop_rows:
+                if r.txn_id not in seen_txns:
+                    seen_txns.add(r.txn_id)
+                    collected.append(r)
+                    if not str(r.dst_account).startswith("CASH_"):
+                        next_frontier.add(str(r.dst_account))
+            frontier_accounts = next_frontier
+
+        payments_df = pd.DataFrame(
+            collected,
+            columns=[
+                "txn_id",
+                "ts",
+                "src_account",
+                "dst_account",
+                "amount_paise",
+                "channel",
+                "src_bank",
+                "dst_bank",
+            ],
+        )
         nodes, links, freeze_list, lost_to_cashout, untraced = _adapter_trace(
             start_account=src_txn.dst_account,
             start_ts=src_txn.ts,

@@ -38,7 +38,7 @@ Out of scope (owned by teammates):
 
 | ID | Wk | Component | Status | Dependencies | Exact Completion Tests | Blockers |
 | --- | --- | --- | --- | --- | --- | --- |
-| B01 | 1 | Repo, CI, `pyproject.toml`, Docker skeleton | COMPLETED | none | `ruff check .`, `ruff format --check .`, `/health` | Docker not installed locally |
+| B01 | 1 | Repo, CI, `pyproject.toml`, Docker skeleton | COMPLETED | none | `ruff check .`, `ruff format --check .`, `docker compose up --build` healthy, `/health` (`0.017s`) | None |
 | B02 | 1 | Data contracts; schemas in `mulegraph/io.py` | COMPLETED | none | `tests/test_io.py` (23/23), `tests/test_truth.py` (3/3), `tests/test_no_truth_leak.py` (12/12) | Needs PR approval from teammates |
 | B03 | 1 | Toy dataset: 200 accounts, 1 gang, truth, ledger, complaints | COMPLETED | B02 | `test_toy_dataset_schema`, `test_taint_conservation`, `test_determinism`, `test_balances_never_negative`, `test_layering_paths` all PASSED; `data/sim/toy_seed42/` generated (200 accounts, 3,761 payments, 3 complaints, 1 ring) | None |
 | B06 | 2 | Personas, banks, balances, look-alikes | COMPLETED | B03 | `test_balances_never_negative`, `test_persona_mix`, `test_lookalike_count` all PASSED | None |
@@ -50,8 +50,8 @@ Out of scope (owned by teammates):
 | B18 | 5 | Report chapter outlines & Saharsha drafts | COMPLETED | none | `docs/report/README.md`, `ch02_saharsha_upi_context.md`, `ch03_system_analysis.md`, `ch04_system_design_saharsha.md`, `ch05_implementation_saharsha.md` | None |
 | B21 | 6 | Trace and complaints endpoints | PARTIALLY COMPLETED | B16 (Muzaffar) | `api/app/routers/trace.py`, `complaints.py`, `test_trace_respects_as_of_and_freeze_list` implemented with adapter for `mulegraph.trace.trace` | Muzaffar's `mulegraph/trace/` not yet pushed; local `_ssl.pyd` block |
 | B24 | 7 | Replay WebSocket and replay React page | PARTIALLY COMPLETED | B12, B13 (Muzaffar) | `api/app/replay.py`, `web/src/pages/Replay.tsx`, `test_replay_ws` implemented with adapter for `mulegraph.queue.queue_at` | Muzaffar's `mulegraph/queue.py` not yet pushed; local `_ssl.pyd` block |
-| B29 | 8 | Docker demo build; admin level switch and reset | PARTIALLY COMPLETED | B24 | `api/app/routers/admin.py`, `test_admin_reset`, `docker-compose.yml` ready | Docker Desktop not installed locally |
-| B33 | 9 | Coverage target, performance check (`scripts/perf_check.py`), property tests | COMPLETED (Saharsha scope) | B29 | `scripts/perf_check.py` (NFR-01), `tests/sim/test_properties.py` (Hypothesis), `test_rings_cross_banks`, `test_sim_scale` | API live latency run pending Docker |
+| B29 | 8 | Docker demo build; admin level switch and reset | COMPLETED | B24 | `docker compose up --build -d --wait` (`db`, `api`, `web` all healthy), `level3_seed42` loaded (`20,000` accounts, `1,152,486` payments, `70` rings), `http://localhost:8080` `200`, `api/app/routers/admin.py` | None |
+| B33 | 9 | Coverage target, performance check (`scripts/perf_check.py`), property tests | COMPLETED (Saharsha scope) | B29 | `scripts/perf_check.py` all PASS on `level3_seed42` (`/health` `0.017s`, `/alerts` `0.024s`, `/accounts/A000001` `0.032s`, `/complaints` `0.015s`, `POST /trace` `0.941s`), `tests/sim/test_properties.py` | None |
 
 ## Actual Test Results (2026-12-19)
 

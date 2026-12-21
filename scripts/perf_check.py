@@ -36,7 +36,7 @@ def _request_json(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Verify NFR-01 API latency budgets.")
-    parser.add_argument("--base-url", default="http://localhost:8000", help="API base URL")
+    parser.add_argument("--base-url", default="http://127.0.0.1:8000", help="API base URL")
     parser.add_argument("--username", default="priya", help="Investigator or admin username")
     parser.add_argument(
         "--password",
