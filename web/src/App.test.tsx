@@ -1,21 +1,49 @@
-import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, expect, test, vi } from "vitest";
+import { MemoryRouter } from "react-router-dom";
+import { MantineProvider } from "@mantine/core";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, expect, test } from "vitest";
 
+import { setAuthToken } from "./api/client";
 import { App } from "./App";
 
+function renderApp(initialEntries: string[]) {
+  return render(
+    <MantineProvider>
+      <MemoryRouter initialEntries={initialEntries}>
+        <App />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+}
+
 afterEach(() => {
-  cleanup();
-  vi.unstubAllGlobals();
+  setAuthToken(null);
 });
 
-test("says the API is running when /health answers", async () => {
-  vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true }));
-  render(<App />);
-  expect(await screen.findByText("The API is running.")).toBeTruthy();
+test("redirects unauthenticated visitors from /alerts to /login", async () => {
+  renderApp(["/alerts"]);
+  expect(await screen.findByRole("button", { name: "Sign in" })).toBeTruthy();
 });
 
-test("says the API is not reachable when the request fails", async () => {
-  vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("offline")));
-  render(<App />);
-  expect(await screen.findByText("The API is not reachable.")).toBeTruthy();
+test("hides Settings from investigators and blocks direct /settings access", async () => {
+  renderApp(["/settings"]);
+
+  fireEvent.click(screen.getByRole("button", { name: "Priya (Investigator)" }));
+  fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+
+  expect(await screen.findByText("Admin Access Required")).toBeTruthy();
+  expect(screen.queryByRole("link", { name: "Settings" })).toBeNull();
+});
+
+test("allows admin to access Settings and shows API status", async () => {
+  renderApp(["/login"]);
+
+  fireEvent.click(screen.getByRole("button", { name: "Admin" }));
+  fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+
+  expect(await screen.findByText("Daily Alert Queue")).toBeTruthy();
+  expect(await screen.findByText("API Ready")).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("link", { name: "Settings" }));
+  expect(await screen.findByText("Demo Settings")).toBeTruthy();
 });
