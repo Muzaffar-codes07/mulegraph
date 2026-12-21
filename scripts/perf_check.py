@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import time
 import urllib.error
@@ -37,7 +38,11 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Verify NFR-01 API latency budgets.")
     parser.add_argument("--base-url", default="http://localhost:8000", help="API base URL")
     parser.add_argument("--username", default="priya", help="Investigator or admin username")
-    parser.add_argument("--password", default="mulegraph123", help="Password")
+    parser.add_argument(
+        "--password",
+        default=os.getenv("MULEGRAPH_PASSWORD", "priya123"),
+        help="Password (defaults to MULEGRAPH_PASSWORD env var or seeded demo password)",
+    )
     args = parser.parse_args()
     base = args.base_url.rstrip("/")
 

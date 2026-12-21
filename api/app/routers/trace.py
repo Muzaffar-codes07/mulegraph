@@ -10,7 +10,7 @@ from __future__ import annotations
 import csv
 import io as stdlib_io
 import uuid
-from collections import defaultdict, deque
+from collections import OrderedDict, defaultdict, deque
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 
@@ -34,8 +34,9 @@ from api.app.schemas import (
 
 router = APIRouter(prefix="/trace", tags=["trace"])
 
-# In-memory cache of recent trace responses for CSV/PDF export in the demo
-_TRACE_CACHE: dict[str, TraceResponse] = {}
+# Bounded in-memory cache of recent trace responses for CSV/PDF export in the demo
+_MAX_TRACE_CACHE = 128
+_TRACE_CACHE: OrderedDict[str, TraceResponse] = OrderedDict()
 
 
 def _adapter_trace(
@@ -260,6 +261,9 @@ def trace_complaint(
         engine=engine_name,
     )
     _TRACE_CACHE[trace_id] = response
+    _TRACE_CACHE.move_to_end(trace_id)
+    while len(_TRACE_CACHE) > _MAX_TRACE_CACHE:
+        _TRACE_CACHE.popitem(last=False)
     return response
 
 

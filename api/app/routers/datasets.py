@@ -16,7 +16,10 @@ router = APIRouter(prefix="/datasets", tags=["datasets"])
 
 def get_active_level(db: Session, requested: int | None = None) -> int:
     if requested is not None:
-        return requested
+        ds = db.get(DatasetRow, requested)
+        if ds is None:
+            raise HTTPException(status_code=404, detail=f"Dataset level {requested} is not loaded")
+        return ds.level
     active = db.execute(select(DatasetRow).where(DatasetRow.active.is_(True))).scalar_one_or_none()
     if active is not None:
         return active.level

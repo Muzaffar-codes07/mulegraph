@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
+from starlette.websockets import WebSocketDisconnect
 
 from api.app import main as api_main
 from api.app import replay as api_replay
@@ -267,7 +268,7 @@ def test_trace_respects_as_of_and_freeze_list(api_env) -> None:
 
 
 def test_admin_reset(api_env) -> None:
-    client, _sf, _dd = api_env
+    client, sf, _dd = api_env
     inv_tok = _login(client, "priya", "priya123")
     adm_tok = _login(client, "admin", "admin123")
 
@@ -279,13 +280,26 @@ def test_admin_reset(api_env) -> None:
     res = client.post("/admin/reset", headers=_headers(adm_tok))
     assert res.status_code == 200
     assert res.json()["cases_deleted"] >= 1
-    assert res.json()["audit_deleted"] >= 1
+    assert res.json()["audit_deleted"] == 0
+
+    with sf() as db:
+        actions = list(db.execute(select(AuditLogRow.action)).scalars())
+        assert "freeze" in actions
+        assert "admin_reset" in actions
+
+    missing = client.get("/datasets/summary?level=99", headers=_headers(inv_tok))
+    assert missing.status_code == 404
 
 
 def test_replay_ws(api_env) -> None:
     client, _sf, _dd = api_env
     tok = _login(client, "priya", "priya123")
     events: list[dict] = []
+
+    # Unauthenticated WebSocket connection must be rejected
+    with pytest.raises(WebSocketDisconnect):
+        with client.websocket_connect("/ws/replay?day=1&speed=0.05") as ws:
+            ws.receive_json()
 
     with client.websocket_connect(f"/ws/replay?day=1&speed=0.05&token={tok}") as ws:
         while True:

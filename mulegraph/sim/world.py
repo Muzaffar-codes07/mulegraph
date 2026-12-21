@@ -165,25 +165,16 @@ class World:
                 h_global = day * 24 + hour
                 h_start_us = day_start_us + hour * HOUR_US
 
-                # 1st of month / day 0: salaries (09:00) and pensions (10:00)
+                # Collect jittered income credits & look-alikes for this hour
+                special_events: list[tuple[int, str, int, int, int, str]] = []
                 if day in (0, 30) and hour in (9, 10):
-                    self._run_income_credits_hour(
-                        hour, h_start_us, pop, balances, record_payment, rng
+                    special_events.extend(
+                        self._collect_income_credits_hour(hour, h_start_us, pop, rng)
                     )
-
-                # Innocent look-alike bursts at their scheduled hours (before hour events)
-                self._run_lookalikes_hour(
-                    day,
-                    hour,
-                    h_start_us,
-                    pop,
-                    la_plan,
-                    balances,
-                    tainted_total,
-                    festival_pooled,
-                    record_payment,
-                    rng,
+                special_events.extend(
+                    self._collect_lookalikes_hour(day, hour, h_start_us, pop, la_plan, rng)
                 )
+                special_events.sort(key=lambda ev: ev[0])
 
                 # Collect events for this hour as tuples: (ts_us, kind, payload)
                 # Normal payments: vectorized draw scaled by diurnal curve
@@ -204,18 +195,19 @@ class World:
                     800_000,  # ₹8,000
                 ).astype(np.int64)
 
-                # Execute gang transfers scheduled in this hour in exact timestamp order
-                # Interleave cleanly by executing normal first half, gang, normal second half?
-                # Better: sort gang transfers by ts_us and execute normal in sorted ts_us.
                 gang_events = gang_by_hour.get(h_global, [])
-                if gang_events:
-                    # Merge by timestamp for strict chronological ordering
-                    events_idx = np.argsort(norm_mins)
-                    g_pos = 0
-                    g_len = len(gang_events)
-                    for ei in events_idx:
-                        ev_ts = h_start_us + int(norm_mins[ei])
-                        while g_pos < g_len and gang_events[g_pos].ts_us <= ev_ts:
+                events_idx = np.argsort(norm_mins)
+                g_pos = 0
+                g_len = len(gang_events)
+                s_pos = 0
+                s_len = len(special_events)
+
+                for ei in events_idx:
+                    ev_ts = h_start_us + int(norm_mins[ei])
+                    while s_pos < s_len and special_events[s_pos][0] <= ev_ts:
+                        while (
+                            g_pos < g_len and gang_events[g_pos].ts_us <= special_events[s_pos][0]
+                        ):
                             self._exec_gang_transfer(
                                 gang_events[g_pos],
                                 pop,
@@ -227,21 +219,16 @@ class World:
                                 record_payment,
                             )
                             g_pos += 1
-                        self._exec_normal_payment(
-                            ev_ts,
-                            int(norm_srcs[ei]),
-                            int(norm_dst_p2m[ei] if norm_is_p2m[ei] else norm_dst_p2p[ei]),
-                            int(norm_amts[ei]),
-                            "P2M" if norm_is_p2m[ei] else "P2P",
-                            mule_mask,
-                            recruited_arr,
-                            camo,
+                        self._exec_special_event(
+                            special_events[s_pos],
+                            pop,
                             balances,
                             tainted_total,
+                            festival_pooled,
                             record_payment,
-                            rng,
                         )
-                    while g_pos < g_len:
+                        s_pos += 1
+                    while g_pos < g_len and gang_events[g_pos].ts_us <= ev_ts:
                         self._exec_gang_transfer(
                             gang_events[g_pos],
                             pop,
@@ -253,23 +240,54 @@ class World:
                             record_payment,
                         )
                         g_pos += 1
-                else:
-                    order = np.argsort(norm_mins)
-                    for ei in order:
-                        self._exec_normal_payment(
-                            h_start_us + int(norm_mins[ei]),
-                            int(norm_srcs[ei]),
-                            int(norm_dst_p2m[ei] if norm_is_p2m[ei] else norm_dst_p2p[ei]),
-                            int(norm_amts[ei]),
-                            "P2M" if norm_is_p2m[ei] else "P2P",
-                            mule_mask,
-                            recruited_arr,
-                            camo,
+                    self._exec_normal_payment(
+                        ev_ts,
+                        int(norm_srcs[ei]),
+                        int(norm_dst_p2m[ei] if norm_is_p2m[ei] else norm_dst_p2p[ei]),
+                        int(norm_amts[ei]),
+                        "P2M" if norm_is_p2m[ei] else "P2P",
+                        mule_mask,
+                        recruited_arr,
+                        camo,
+                        balances,
+                        tainted_total,
+                        record_payment,
+                        rng,
+                    )
+                while s_pos < s_len:
+                    while g_pos < g_len and gang_events[g_pos].ts_us <= special_events[s_pos][0]:
+                        self._exec_gang_transfer(
+                            gang_events[g_pos],
+                            pop,
                             balances,
                             tainted_total,
+                            ledger,
+                            first_scam_in,
+                            victim_scam_txns,
                             record_payment,
-                            rng,
                         )
+                        g_pos += 1
+                    self._exec_special_event(
+                        special_events[s_pos],
+                        pop,
+                        balances,
+                        tainted_total,
+                        festival_pooled,
+                        record_payment,
+                    )
+                    s_pos += 1
+                while g_pos < g_len:
+                    self._exec_gang_transfer(
+                        gang_events[g_pos],
+                        pop,
+                        balances,
+                        tainted_total,
+                        ledger,
+                        first_scam_in,
+                        victim_scam_txns,
+                        record_payment,
+                    )
+                    g_pos += 1
 
         # Build output DataFrames in one shot
         acc_ids = pop.account_ids
@@ -435,58 +453,55 @@ class World:
             if tr.dst_idx < pop.n_regular:
                 first_scam_in.setdefault(tr.dst_idx, tr.ts_us)
 
-    def _run_income_credits_hour(
+    def _collect_income_credits_hour(
         self,
         hour: int,
         h_start_us: int,
         pop: Population,
-        balances: np.ndarray,
-        record_payment,
         rng: np.random.Generator,
-    ) -> None:
+    ) -> list[tuple[int, str, int, int, int, str]]:
         # Merchants act as employer/pension payers to keep double-entry balances consistent
         payers = pop.merchant_idx if len(pop.merchant_idx) > 0 else pop.shopkeeper_idx
         if len(payers) == 0:
-            return
+            return []
 
+        events: list[tuple[int, str, int, int, int, str]] = []
         if hour == 9:
             for sal in pop.salaried_idx:
                 payer = int(payers[int(sal) % len(payers)])
                 amt = int(rng.integers(25_000, 120_001)) * 100
-                if int(balances[payer]) >= amt:
-                    record_payment(h_start_us, payer, int(sal), amt, "SALARY", None)
+                ts_us = h_start_us + int(rng.integers(0, HOUR_US))
+                events.append((ts_us, "income", payer, int(sal), amt, "SALARY"))
         elif hour == 10:
             for eld in pop.elderly_idx:
                 payer = int(payers[int(eld) % len(payers)])
                 amt = int(rng.integers(10_000, 40_001)) * 100
-                if int(balances[payer]) >= amt:
-                    record_payment(h_start_us, payer, int(eld), amt, "PENSION", None)
+                ts_us = h_start_us + int(rng.integers(0, HOUR_US))
+                events.append((ts_us, "income", payer, int(eld), amt, "PENSION"))
+        return events
 
-    def _run_lookalikes_hour(
+    def _collect_lookalikes_hour(
         self,
         day: int,
         hour: int,
         h_start_us: int,
         pop: Population,
         la_plan: LookalikePlan,
-        balances: np.ndarray,
-        tainted_total: np.ndarray,
-        festival_pooled: dict[int, int],
-        record_payment,
         rng: np.random.Generator,
-    ) -> None:
+    ) -> list[tuple[int, str, int, int, int, str]]:
         if len(pop.merchant_idx) == 0:
-            return
+            return []
+
+        events: list[tuple[int, str, int, int, int, str]] = []
 
         # 1. Salary-day bursts (salaried paying family + rent) at 10:00
         if hour == 10 and day in (1, 31):
             for idx in la_plan.salary_bursters:
                 b_idx = int(idx)
                 for rec in pop.salaried_family.get(b_idx, []):
-                    clean_b = int(balances[b_idx] - tainted_total[b_idx])
-                    amt = min(clean_b, 200_000)
-                    if amt > 0 and rec != b_idx:
-                        record_payment(h_start_us, b_idx, rec, amt, "P2P", None)
+                    if rec != b_idx:
+                        ts_us = h_start_us + int(rng.integers(0, HOUR_US))
+                        events.append((ts_us, "clean", b_idx, rec, 200_000, "P2P"))
 
         # 2a. Weekly festival / society pool collections at 11:00
         elif hour == 11 and day % 7 == 5:
@@ -495,27 +510,20 @@ class World:
                 senders = rng.choice(
                     pop.salaried_idx, size=min(4, len(pop.salaried_idx)), replace=False
                 )
-                pooled = 0
                 for snd in senders:
                     snd_i = int(snd)
-                    if snd_i == c_idx:
-                        continue
-                    clean_s = int(balances[snd_i] - tainted_total[snd_i])
-                    contrib = min(clean_s, 100_000)  # ₹1,000
-                    if contrib > 0:
-                        record_payment(h_start_us, snd_i, c_idx, contrib, "P2P", None)
-                        pooled += contrib
-                if pooled > 0:
-                    festival_pooled[c_idx] = pooled
+                    if snd_i != c_idx:
+                        ts_us = h_start_us + int(rng.integers(0, HOUR_US))
+                        events.append((ts_us, "festival_in", snd_i, c_idx, 100_000, "P2P"))
 
         # 2b. Weekly festival / society pool payout at 18:00
         elif hour == 18 and day % 7 == 5:
-            for c_idx, pooled in festival_pooled.items():
+            for idx in la_plan.festival_collectors:
+                c_idx = int(idx)
                 dst = int(pop.merchant_idx[c_idx % len(pop.merchant_idx)])
-                clean_c = int(balances[c_idx] - tainted_total[c_idx])
-                amt = min(pooled, clean_c)
-                if dst != c_idx and amt > 0:
-                    record_payment(h_start_us, c_idx, dst, amt, "P2M", None)
+                if dst != c_idx:
+                    ts_us = h_start_us + int(rng.integers(0, HOUR_US))
+                    events.append((ts_us, "festival_out", c_idx, dst, 0, "P2M"))
 
         # 3. Group bill splitting (students) at 19:00
         elif hour == 19 and day % 4 == 2 and len(pop.student_idx) > 4:
@@ -526,20 +534,58 @@ class World:
                 )
                 for fr in friends:
                     fr_i = int(fr)
-                    if fr_i == sp_idx:
-                        continue
-                    clean_f = int(balances[fr_i] - tainted_total[fr_i])
-                    amt = min(clean_f, int(rng.integers(25_000, 60_000)))
-                    if amt > 0:
-                        record_payment(h_start_us, fr_i, sp_idx, amt, "P2P", None)
+                    if fr_i != sp_idx:
+                        amt = int(rng.integers(25_000, 60_000))
+                        ts_us = h_start_us + int(rng.integers(0, HOUR_US))
+                        events.append((ts_us, "clean", fr_i, sp_idx, amt, "P2P"))
 
         # 4. Shopkeepers forwarding daily takings to a supplier at 20:00
         elif hour == 20:
             for idx in la_plan.shop_forwarders:
                 s_idx = int(idx)
-                clean = int(balances[s_idx] - tainted_total[s_idx])
-                if clean > 200_000:
-                    amt = min(clean // 4, int(rng.integers(150_000, 800_000)))
-                    dst = int(pop.merchant_idx[s_idx % len(pop.merchant_idx)])
-                    if dst != s_idx and amt > 0:
-                        record_payment(h_start_us, s_idx, dst, amt, "P2M", None)
+                dst = int(pop.merchant_idx[s_idx % len(pop.merchant_idx)])
+                if dst != s_idx:
+                    amt = int(rng.integers(150_000, 800_000))
+                    ts_us = h_start_us + int(rng.integers(0, HOUR_US))
+                    events.append((ts_us, "shop_fwd", s_idx, dst, amt, "P2M"))
+
+        return events
+
+    def _exec_special_event(
+        self,
+        ev: tuple[int, str, int, int, int, str],
+        pop: Population,
+        balances: np.ndarray,
+        tainted_total: np.ndarray,
+        festival_pooled: dict[int, int],
+        record_payment,
+    ) -> None:
+        ts_us, kind, src, dst, amt, channel = ev
+        if kind == "income":
+            if int(balances[src]) >= amt:
+                record_payment(ts_us, src, dst, amt, channel, None)
+            return
+
+        clean = int(balances[src] - tainted_total[src])
+        if clean <= 0:
+            return
+
+        if kind == "clean":
+            actual = min(clean, amt)
+            if actual > 0:
+                record_payment(ts_us, src, dst, actual, channel, None)
+        elif kind == "festival_in":
+            contrib = min(clean, amt)
+            if contrib > 0:
+                record_payment(ts_us, src, dst, contrib, channel, None)
+                festival_pooled[dst] = festival_pooled.get(dst, 0) + contrib
+        elif kind == "festival_out":
+            pooled = festival_pooled.pop(src, 0)
+            actual = min(pooled, clean)
+            if actual > 0:
+                record_payment(ts_us, src, dst, actual, channel, None)
+        elif kind == "shop_fwd":
+            if clean > 200_000:
+                actual = min(clean // 4, amt)
+                if actual > 0:
+                    record_payment(ts_us, src, dst, actual, channel, None)

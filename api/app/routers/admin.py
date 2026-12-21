@@ -1,8 +1,8 @@
-"""Admin routes: switch active dataset difficulty level and safely reset cases."""
+"""Admin routes: switch active dataset difficulty level and reset demo cases."""
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import delete, func, select
@@ -35,7 +35,7 @@ def switch_level(
             username=admin.username,
             action="switch_level",
             target=f"level:{body.level}",
-            ts=datetime.utcnow(),
+            ts=datetime.now(UTC),
             detail={"level": body.level},
         )
     )
@@ -48,10 +48,19 @@ def reset_cases(
     db: Session = Depends(get_db),
     admin: UserRow = Depends(require_admin),
 ) -> AdminResetResponse:
+    """Reset case statuses for a fresh demo while preserving the audit trail."""
     cases_deleted = int(db.execute(select(func.count()).select_from(CaseRow)).scalar_one())
-    audit_deleted = int(db.execute(select(func.count()).select_from(AuditLogRow)).scalar_one())
 
     db.execute(delete(CaseRow))
-    db.execute(delete(AuditLogRow))
+    db.add(
+        AuditLogRow(
+            user_id=admin.id,
+            username=admin.username,
+            action="admin_reset",
+            target="cases",
+            ts=datetime.now(UTC),
+            detail={"cases_deleted": cases_deleted},
+        )
+    )
     db.commit()
-    return AdminResetResponse(cases_deleted=cases_deleted, audit_deleted=audit_deleted)
+    return AdminResetResponse(cases_deleted=cases_deleted, audit_deleted=0)

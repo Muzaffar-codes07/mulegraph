@@ -17,6 +17,7 @@ from api.app.models import UserRow
 
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 bearer_scheme = HTTPBearer(auto_error=False)
+_DUMMY_HASH = pwd_context.hash("mulegraph-timing-guard")
 
 
 def hash_password(password: str) -> str:
@@ -25,6 +26,11 @@ def hash_password(password: str) -> str:
 
 def verify_password(plain_password: str, password_hash: str) -> bool:
     return pwd_context.verify(plain_password, password_hash)
+
+
+def dummy_verify(plain_password: str) -> None:
+    """Constant-time guard when login username does not exist."""
+    pwd_context.verify(plain_password, _DUMMY_HASH)
 
 
 def create_access_token(user: UserRow) -> str:
@@ -42,7 +48,12 @@ def create_access_token(user: UserRow) -> str:
 
 def decode_token(token: str) -> dict:
     try:
-        return jwt.decode(token, config.JWT_SECRET, algorithms=[config.JWT_ALGORITHM])
+        return jwt.decode(
+            token,
+            config.JWT_SECRET,
+            algorithms=[config.JWT_ALGORITHM],
+            options={"require": ["exp", "sub"]},
+        )
     except jwt.PyJWTError as err:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -60,7 +71,13 @@ def get_current_user(
             detail="Missing bearer token",
         )
     payload = decode_token(credentials.credentials)
-    user_id = int(payload.get("sub", 0))
+    try:
+        user_id = int(payload["sub"])
+    except (KeyError, ValueError, TypeError) as err:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid token subject",
+        ) from err
     user = db.get(UserRow, user_id)
     if user is None:
         raise HTTPException(
