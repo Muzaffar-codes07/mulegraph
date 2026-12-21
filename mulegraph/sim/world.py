@@ -158,20 +158,32 @@ class World:
 
         for day in range(cfg.days):
             day_start_us = self.start_us + day * DAY_US
-
-            # 1st of month / day 0: salaries and pensions
-            if day in (0, 30):
-                self._run_income_credits(day_start_us, pop, balances, la_plan, record_payment, rng)
-
-            # Innocent look-alike bursts (scheduled per day)
-            self._run_lookalikes_day(
-                day, day_start_us, pop, la_plan, balances, tainted_total, record_payment, rng
-            )
+            festival_pooled: dict[int, int] = {}
 
             # Hourly loop
             for hour in range(24):
                 h_global = day * 24 + hour
                 h_start_us = day_start_us + hour * HOUR_US
+
+                # 1st of month / day 0: salaries (09:00) and pensions (10:00)
+                if day in (0, 30) and hour in (9, 10):
+                    self._run_income_credits_hour(
+                        hour, h_start_us, pop, balances, record_payment, rng
+                    )
+
+                # Innocent look-alike bursts at their scheduled hours (before hour events)
+                self._run_lookalikes_hour(
+                    day,
+                    hour,
+                    h_start_us,
+                    pop,
+                    la_plan,
+                    balances,
+                    tainted_total,
+                    festival_pooled,
+                    record_payment,
+                    rng,
+                )
 
                 # Collect events for this hour as tuples: (ts_us, kind, payload)
                 # Normal payments: vectorized draw scaled by diurnal curve
@@ -423,12 +435,12 @@ class World:
             if tr.dst_idx < pop.n_regular:
                 first_scam_in.setdefault(tr.dst_idx, tr.ts_us)
 
-    def _run_income_credits(
+    def _run_income_credits_hour(
         self,
-        day_start_us: int,
+        hour: int,
+        h_start_us: int,
         pop: Population,
         balances: np.ndarray,
-        la_plan: LookalikePlan,
         record_payment,
         rng: np.random.Generator,
     ) -> None:
@@ -437,106 +449,97 @@ class World:
         if len(payers) == 0:
             return
 
-        # Salary day payments (1st of month)
-        for sal in pop.salaried_idx:
-            payer = int(payers[int(sal) % len(payers)])
-            amt = int(rng.integers(25_000, 120_001)) * 100
-            clean_payer = int(balances[payer])
-            # Keep salary <= clean balance so balances never go negative
-            if clean_payer >= amt:
-                ts_us = day_start_us + 9 * HOUR_US + int(rng.integers(0, 180)) * 60_000_000
-                record_payment(ts_us, payer, int(sal), amt, "SALARY", None)
+        if hour == 9:
+            for sal in pop.salaried_idx:
+                payer = int(payers[int(sal) % len(payers)])
+                amt = int(rng.integers(25_000, 120_001)) * 100
+                if int(balances[payer]) >= amt:
+                    record_payment(h_start_us, payer, int(sal), amt, "SALARY", None)
+        elif hour == 10:
+            for eld in pop.elderly_idx:
+                payer = int(payers[int(eld) % len(payers)])
+                amt = int(rng.integers(10_000, 40_001)) * 100
+                if int(balances[payer]) >= amt:
+                    record_payment(h_start_us, payer, int(eld), amt, "PENSION", None)
 
-        # Pension credits
-        for eld in pop.elderly_idx:
-            payer = int(payers[int(eld) % len(payers)])
-            amt = int(rng.integers(10_000, 40_001)) * 100
-            if int(balances[payer]) >= amt:
-                ts_us = day_start_us + 10 * HOUR_US + int(rng.integers(0, 180)) * 60_000_000
-                record_payment(ts_us, payer, int(eld), amt, "PENSION", None)
-
-    def _run_lookalikes_day(
+    def _run_lookalikes_hour(
         self,
         day: int,
-        day_start_us: int,
+        hour: int,
+        h_start_us: int,
         pop: Population,
         la_plan: LookalikePlan,
         balances: np.ndarray,
         tainted_total: np.ndarray,
+        festival_pooled: dict[int, int],
         record_payment,
         rng: np.random.Generator,
     ) -> None:
         if len(pop.merchant_idx) == 0:
             return
 
-        # 1. Shopkeepers forwarding daily takings to a supplier
-        for idx in la_plan.shop_forwarders:
-            s_idx = int(idx)
-            clean = int(balances[s_idx] - tainted_total[s_idx])
-            if clean > 200_000:
-                amt = min(clean // 4, int(rng.integers(150_000, 800_000)))
-                dst = int(pop.merchant_idx[s_idx % len(pop.merchant_idx)])
-                if dst != s_idx and amt > 0:
-                    ts_us = day_start_us + 20 * HOUR_US + int(rng.integers(0, 55)) * 60_000_000
-                    record_payment(ts_us, s_idx, dst, amt, "P2M", None)
+        # 1. Salary-day bursts (salaried paying family + rent) at 10:00
+        if hour == 10 and day in (1, 31):
+            for idx in la_plan.salary_bursters:
+                b_idx = int(idx)
+                for rec in pop.salaried_family.get(b_idx, []):
+                    clean_b = int(balances[b_idx] - tainted_total[b_idx])
+                    amt = min(clean_b, 200_000)
+                    if amt > 0 and rec != b_idx:
+                        record_payment(h_start_us, b_idx, rec, amt, "P2P", None)
 
-        # 2. Weekly festival / society pool (many small in, one big out)
-        if day % 7 == 5:
+        # 2a. Weekly festival / society pool collections at 11:00
+        elif hour == 11 and day % 7 == 5:
             for idx in la_plan.festival_collectors:
                 c_idx = int(idx)
                 senders = rng.choice(
                     pop.salaried_idx, size=min(4, len(pop.salaried_idx)), replace=False
                 )
                 pooled = 0
-                for j, snd in enumerate(senders):
+                for snd in senders:
                     snd_i = int(snd)
                     if snd_i == c_idx:
                         continue
                     clean_s = int(balances[snd_i] - tainted_total[snd_i])
                     contrib = min(clean_s, 100_000)  # ₹1,000
                     if contrib > 0:
-                        ts_us = (
-                            day_start_us
-                            + (11 + j) * HOUR_US
-                            + int(rng.integers(0, 45)) * 60_000_000
-                        )
-                        record_payment(ts_us, snd_i, c_idx, contrib, "P2P", None)
+                        record_payment(h_start_us, snd_i, c_idx, contrib, "P2P", None)
                         pooled += contrib
                 if pooled > 0:
-                    dst = int(pop.merchant_idx[c_idx % len(pop.merchant_idx)])
-                    if dst != c_idx:
-                        ts_us = day_start_us + 18 * HOUR_US + int(rng.integers(0, 45)) * 60_000_000
-                        record_payment(ts_us, c_idx, dst, pooled, "P2M", None)
+                    festival_pooled[c_idx] = pooled
 
-        # 3. Group bill splitting (students)
-        if day % 4 == 2 and len(pop.student_idx) > 4:
+        # 2b. Weekly festival / society pool payout at 18:00
+        elif hour == 18 and day % 7 == 5:
+            for c_idx, pooled in festival_pooled.items():
+                dst = int(pop.merchant_idx[c_idx % len(pop.merchant_idx)])
+                clean_c = int(balances[c_idx] - tainted_total[c_idx])
+                amt = min(pooled, clean_c)
+                if dst != c_idx and amt > 0:
+                    record_payment(h_start_us, c_idx, dst, amt, "P2M", None)
+
+        # 3. Group bill splitting (students) at 19:00
+        elif hour == 19 and day % 4 == 2 and len(pop.student_idx) > 4:
             for idx in la_plan.bill_splitters:
                 sp_idx = int(idx)
                 friends = rng.choice(
                     pop.student_idx, size=min(3, len(pop.student_idx)), replace=False
                 )
-                for j, fr in enumerate(friends):
+                for fr in friends:
                     fr_i = int(fr)
                     if fr_i == sp_idx:
                         continue
                     clean_f = int(balances[fr_i] - tainted_total[fr_i])
                     amt = min(clean_f, int(rng.integers(25_000, 60_000)))
                     if amt > 0:
-                        ts_us = day_start_us + 19 * HOUR_US + (j * 10) * 60_000_000
-                        record_payment(ts_us, fr_i, sp_idx, amt, "P2P", None)
+                        record_payment(h_start_us, fr_i, sp_idx, amt, "P2P", None)
 
-        # 4. Salary-day bursts (salaried paying family + rent)
-        if day in (1, 31):
-            for idx in la_plan.salary_bursters:
-                b_idx = int(idx)
-                fam = pop.salaried_family.get(b_idx, [])
-                for j, rec in enumerate(fam):
-                    clean_b = int(balances[b_idx] - tainted_total[b_idx])
-                    amt = min(clean_b, 200_000)
-                    if amt > 0 and rec != b_idx:
-                        ts_us = (
-                            day_start_us
-                            + (10 + j) * HOUR_US
-                            + int(rng.integers(0, 30)) * 60_000_000
-                        )
-                        record_payment(ts_us, b_idx, rec, amt, "P2P", None)
+        # 4. Shopkeepers forwarding daily takings to a supplier at 20:00
+        elif hour == 20:
+            for idx in la_plan.shop_forwarders:
+                s_idx = int(idx)
+                clean = int(balances[s_idx] - tainted_total[s_idx])
+                if clean > 200_000:
+                    amt = min(clean // 4, int(rng.integers(150_000, 800_000)))
+                    dst = int(pop.merchant_idx[s_idx % len(pop.merchant_idx)])
+                    if dst != s_idx and amt > 0:
+                        record_payment(h_start_us, s_idx, dst, amt, "P2M", None)

@@ -214,3 +214,24 @@ def test_mule_prevalence() -> None:
     test_start = pd.Timestamp(cfg.start) + pd.Timedelta(days=int(cfg.days * 2 / 3))
     late_rings = out.acc_truth[out.acc_truth["recruited_at"] >= test_start]["ring_id"].nunique()
     assert late_rings >= 15, f"only {late_rings} rings in test window"
+
+
+def test_rings_cross_banks() -> None:
+    """FR-SIM-05: scam rings must span multiple banks."""
+    cfg = SimConfig.for_level(3, seed=42, n_accounts=2_000, n_banks=8, n_rings=10, days=15)
+    out = World(cfg).run()
+    merged = out.acc_truth.merge(out.accounts[["account_id", "bank_id"]], on="account_id")
+    rings = merged[merged["ring_id"].notna()]
+    assert not rings.empty
+    banks_per_ring = rings.groupby("ring_id")["bank_id"].nunique()
+    assert (banks_per_ring >= 2).all(), f"single-bank ring found: {banks_per_ring.to_dict()}"
+
+
+@pytest.mark.slow
+def test_sim_scale() -> None:
+    """FR-SIM-01: ~20,000 accounts across 6-8 banks over 45 days, ~1-2M payments."""
+    cfg = SimConfig.for_level(3, seed=42)
+    out = World(cfg).run()
+    assert len(out.accounts) == 20_000
+    assert 6 <= out.accounts[out.accounts["persona"] != "cash_sink"]["bank_id"].nunique() <= 8
+    assert 900_000 <= len(out.payments) <= 2_500_000

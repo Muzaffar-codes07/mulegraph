@@ -35,3 +35,9 @@
 - `ruff format --check .` → 47 files formatted
 - `pytest -p no:hypothesis -m "not slow"` (io, truth, no_truth_leak, sim) → **47/47 passed**
 - Toy dataset generated: `data/sim/toy_seed42/` (200 accounts, 3,761 payments, 3 complaints, 1 ring)
+
+## Update (2026-12-21): Remaining Weekly Deliverables Completed
+
+- **B20 — NPCI Calibration Notebook (`notebooks/calibration.ipynb`):** Verified `level3_seed42` (1,152,486 payments) against NPCI UPI Product Statistics: mean ticket size ₹1,121.97 (within 20% of ₹1,400), P2P/P2M value split 59.8%/40.2% (within 1% of 60%/40%), and 24-hour diurnal curve (`r = 0.9994`, TVD `< 0.20`).
+- **B18 & Wk 9 Report (`docs/report/`):** Added project report outline (`docs/report/README.md`) and Saharsha's chapter drafts for Chapter 2 (UPI/NPCI/RBI context), Chapter 3 (System Analysis), Chapter 4 (System Design — Architecture, DFD, ER, Deployment), and Chapter 5 (Implementation).
+- **B33 & 09 Test Plan (`tests/sim/test_properties.py`, `tests/sim/test_simulator.py`, `scripts/perf_check.py`):** Added Hypothesis property-based invariant tests (`test_simulator_invariants`), `test_rings_cross_banks`, `test_sim_scale`, and `scripts/perf_check.py` for NFR-01 API latency verification.

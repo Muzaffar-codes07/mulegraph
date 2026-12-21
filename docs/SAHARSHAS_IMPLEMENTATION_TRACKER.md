@@ -46,10 +46,12 @@ Out of scope (owned by teammates):
 | B12 | 4 | PostgreSQL schema, migrations, loader, alerts & accounts endpoints | PARTIALLY COMPLETED | B09 | Code + Alembic `0001_initial_schema.py` + `tests/api/test_backend.py` implemented; `ruff` clean & `test_no_truth_leak` PASSED | API test execution blocked locally by Windows App Control (`_ssl.pyd`); verify in GitHub Actions CI |
 | B15 | 5 | Login with roles, case actions, audit log | PARTIALLY COMPLETED | B12 | `api/app/auth.py`, `api/app/routers/auth.py`, `api/app/routers/cases.py`, `test_auth_roles`, `test_case_actions_audit` implemented | Same local `_ssl.pyd` block; verify in CI |
 | B19 | 6 | Difficulty dial; sim v2 frozen; levels 1–5 generated | COMPLETED | B09 | `configs/sim/level1..5.yaml`, `test_dial_monotonic`, all 5 full datasets generated & schema-validated (`level1`: 1,139,596; `level2`: 1,144,524; `level3`: 1,152,486; `level4`: 1,158,185; `level5`: 1,168,243 payments) | None |
-| B20 | 6 | NPCI calibration notebook (P1) | NOT STARTED | B19 | `notebooks/calibration.ipynb` | Deferred until P0 items complete |
+| B20 | 6 | NPCI calibration notebook (P1) | COMPLETED | B19 | `notebooks/calibration.ipynb` verified on `level3_seed42` (ticket size, P2P/P2M value split, and hour-of-day curve all within 20%) | None |
+| B18 | 5 | Report chapter outlines & Saharsha drafts | COMPLETED | none | `docs/report/README.md`, `ch02_saharsha_upi_context.md`, `ch03_system_analysis.md`, `ch04_system_design_saharsha.md`, `ch05_implementation_saharsha.md` | None |
 | B21 | 6 | Trace and complaints endpoints | PARTIALLY COMPLETED | B16 (Muzaffar) | `api/app/routers/trace.py`, `complaints.py`, `test_trace_respects_as_of_and_freeze_list` implemented with adapter for `mulegraph.trace.trace` | Muzaffar's `mulegraph/trace/` not yet pushed; local `_ssl.pyd` block |
 | B24 | 7 | Replay WebSocket and replay React page | PARTIALLY COMPLETED | B12, B13 (Muzaffar) | `api/app/replay.py`, `web/src/pages/Replay.tsx`, `test_replay_ws` implemented with adapter for `mulegraph.queue.queue_at` | Muzaffar's `mulegraph/queue.py` not yet pushed; local `_ssl.pyd` block |
 | B29 | 8 | Docker demo build; admin level switch and reset | PARTIALLY COMPLETED | B24 | `api/app/routers/admin.py`, `test_admin_reset`, `docker-compose.yml` ready | Docker Desktop not installed locally |
+| B33 | 9 | Coverage target, performance check (`scripts/perf_check.py`), property tests | COMPLETED (Saharsha scope) | B29 | `scripts/perf_check.py` (NFR-01), `tests/sim/test_properties.py` (Hypothesis), `test_rings_cross_banks`, `test_sim_scale` | API live latency run pending Docker |
 
 ## Actual Test Results (2026-12-19)
 
