@@ -12,7 +12,7 @@ dependencies = ["numpy", "pandas>=2.2", "pyarrow>=17", "pyyaml>=6"]
 
 [project.optional-dependencies]
 ml = [
-  "torch>=2.4",
+  "torch>=2.4,<2.16",  # 2.16 removed torch.jit.script; torch-geometric 2.8.1 still calls it
   "torch-geometric>=2.6",
   "xgboost>=2.1",
   "shap>=0.46",
