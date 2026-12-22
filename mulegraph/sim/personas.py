@@ -75,6 +75,7 @@ class Population:
     merchant_idx: np.ndarray
     family_parent: dict[int, int]  # student -> salaried/elderly parent
     salaried_family: dict[int, list[int]]  # salaried -> family recipients
+    p2p_contacts: np.ndarray  # shape (n_regular, 6) recurring family/friend P2P contacts
     n_regular: int
 
 
@@ -152,6 +153,15 @@ def build_population(
             members = rng.choice(pool, size=min(k, len(pool)), replace=False)
             salaried_family[int(sal)] = [int(m) for m in members]
 
+    # Fixed recurring P2P contact circle (6 contacts per regular account, seeded with family)
+    n_contacts = 6
+    p2p_contacts = rng.integers(0, max(1, n_regular), size=(n_regular, n_contacts), dtype=np.int64)
+    for s_idx, p_idx in family_parent.items():
+        p2p_contacts[s_idx, 0] = p_idx
+    for sal_idx, members in salaried_family.items():
+        for j, m_idx in enumerate(members[:n_contacts]):
+            p2p_contacts[sal_idx, j] = m_idx
+
     return Population(
         account_ids=all_ids,
         bank_ids=all_banks,
@@ -167,5 +177,6 @@ def build_population(
         merchant_idx=merchant_idx,
         family_parent=family_parent,
         salaried_family=salaried_family,
+        p2p_contacts=p2p_contacts,
         n_regular=n_regular,
     )

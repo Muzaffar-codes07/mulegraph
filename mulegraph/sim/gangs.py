@@ -56,6 +56,7 @@ class RingPlan:
     ring_by_idx: dict[int, str]
     recruited_by_idx: dict[int, int]
     mule_set: set[int]
+    dormant_mules: set[int]
     all_involved: set[int]
     scheduled_transfers: list[PlannedGangTransfer]
     victim_cases: list[tuple[str, int, int, int]]  # (case_id, ts_us, victim_idx, amount_paise)
@@ -91,6 +92,7 @@ def plan_rings(
     ring_by_idx: dict[int, str] = {}
     recruited_by_idx: dict[int, int] = {}
     mule_set: set[int] = set()
+    dormant_mules: set[int] = set()
     all_involved: set[int] = set()
     rings: list[RingSpec] = []
 
@@ -101,6 +103,14 @@ def plan_rings(
     )
     rng.shuffle(available_regular)
     cursor = 0
+
+    persona_pools: dict[str, list[int]] = {
+        "elderly": [i for i in available_regular if pop.personas[i] == "elderly"],
+        "salaried": [i for i in available_regular if pop.personas[i] == "salaried"],
+        "student": [i for i in available_regular if pop.personas[i] == "student"],
+        "shopkeeper": [i for i in available_regular if pop.personas[i] == "shopkeeper"],
+    }
+    persona_cursors = {k: 0 for k in persona_pools}
 
     def take_unique(count: int, prefer_other_bank_from: str | None = None) -> list[int]:
         nonlocal cursor
@@ -121,6 +131,39 @@ def plan_rings(
                 all_involved.add(cand)
         return picked
 
+    def take_victims(scam_type: str, count: int) -> list[int]:
+        if scam_type == "digital_arrest":
+            weights = [("elderly", 0.70), ("salaried", 0.30)]
+        elif scam_type == "investment":
+            weights = [("salaried", 0.85), ("shopkeeper", 0.15)]
+        else:  # job
+            weights = [("student", 0.60), ("salaried", 0.40)]
+
+        picked: list[int] = []
+        for _ in range(count):
+            r = float(rng.random())
+            target_p = weights[0][0] if r < weights[0][1] else weights[1][0]
+            pool = persona_pools[target_p]
+            p_cur = persona_cursors[target_p]
+            chosen: int | None = None
+            while p_cur < len(pool):
+                cand = int(pool[p_cur])
+                p_cur += 1
+                if cand not in all_involved:
+                    chosen = cand
+                    all_involved.add(cand)
+                    break
+            persona_cursors[target_p] = p_cur
+            if chosen is not None:
+                picked.append(chosen)
+            else:
+                picked.extend(take_unique(1))
+        return picked
+
+    dormant_prob = (
+        0.0 if cfg.level <= 1 else (0.15 if cfg.level == 2 else (0.25 if cfg.level <= 4 else 0.50))
+    )
+
     # Size each ring so total mule+cashout share lands around 1.5-2.0% for full datasets
     for r_idx in range(n_rings):
         ring_id = f"R{r_idx + 1:03d}"
@@ -133,10 +176,10 @@ def plan_rings(
         if cfg.toy:
             n_l1, n_l2, n_cash, n_vic = 2, 2, 1, 3
         else:
-            # ~5 accounts per ring * 70 rings = 350 mules/cashout = 1.75% of 20,000 accounts
-            n_l1 = 2
-            n_l2 = 2
-            n_cash = 1
+            # Vary ring structure while keeping mean ~5.0 accounts/ring (~1.75% of 20k)
+            n_l1 = int(rng.choice([1, 2, 3], p=[0.25, 0.50, 0.25]))
+            n_l2 = int(rng.choice([1, 2, 3], p=[0.25, 0.50, 0.25]))
+            n_cash = 1 if rng.random() < 0.75 else 2
             n_vic = int(rng.integers(3, 6))
 
         gang_list = take_unique(1)
@@ -144,7 +187,7 @@ def plan_rings(
         l1_bank = str(pop.bank_ids[l1_list[0]]) if l1_list else None
         l2_list = take_unique(n_l2, prefer_other_bank_from=l1_bank)
         cash_list = take_unique(n_cash)
-        vic_list = take_unique(n_vic)
+        vic_list = take_victims(scam_type, n_vic)
 
         if not (gang_list and l1_list and l2_list and cash_list and vic_list):
             break
@@ -158,21 +201,27 @@ def plan_rings(
             ring_by_idx[idx] = ring_id
             recruited_by_idx[idx] = recruited_us
             mule_set.add(idx)
-            _adjust_mule_age(pop, idx, start_us, cfg, rng)
+            if not cfg.toy and rng.random() < dormant_prob:
+                dormant_mules.add(idx)
+            _adjust_mule_age(pop, idx, recruited_us, cfg, rng)
 
         for idx in l2_list:
             role_by_idx[idx] = "mule_l2"
             ring_by_idx[idx] = ring_id
             recruited_by_idx[idx] = recruited_us
             mule_set.add(idx)
-            _adjust_mule_age(pop, idx, start_us, cfg, rng)
+            if not cfg.toy and rng.random() < dormant_prob:
+                dormant_mules.add(idx)
+            _adjust_mule_age(pop, idx, recruited_us, cfg, rng)
 
         for idx in cash_list:
             role_by_idx[idx] = "cashout"
             ring_by_idx[idx] = ring_id
             recruited_by_idx[idx] = recruited_us
             mule_set.add(idx)
-            _adjust_mule_age(pop, idx, start_us, cfg, rng)
+            if not cfg.toy and rng.random() < dormant_prob:
+                dormant_mules.add(idx)
+            _adjust_mule_age(pop, idx, recruited_us, cfg, rng)
 
         for idx in vic_list:
             role_by_idx[idx] = "victim"
@@ -258,10 +307,6 @@ def plan_rings(
                     take = min(rem, chunk)
                     parts.append(take)
                     rem -= take
-                    if len(parts) >= 8:  # keep fan-out bounded for clean graphs
-                        if rem > 0:
-                            parts[-1] += rem
-                        break
                 return parts
 
             # Build hop chain: L1 -> L2(s) -> (optional cashout account) -> CASH sink
@@ -306,20 +351,25 @@ def plan_rings(
                         next_nodes.append((dst, chunk_amt, nxt_ts))
                 current_nodes = next_nodes
 
-            # Final ATM cash-out from cashout accounts to per-bank CASH_* sink (~80% cashed out)
+            # Final cash-out (~80%): 75% ATM sink (CASH_*), 25% high-value merchant purchase (P2M)
             for src, amt, src_ts in current_nodes:
                 if rng.random() <= 0.80:
                     out_ts = src_ts + sample_delay_us()
                     if out_ts < end_us:
-                        sink = pop.cash_sink_idx[str(pop.bank_ids[src])]
+                        if len(pop.merchant_idx) > 0 and rng.random() < 0.25:
+                            dst_idx = int(rng.choice(pop.merchant_idx))
+                            ch = "P2M"
+                        else:
+                            dst_idx = pop.cash_sink_idx[str(pop.bank_ids[src])]
+                            ch = "ATM_CASHOUT"
                         transfers.append(
                             PlannedGangTransfer(
                                 ts_us=out_ts,
                                 scam_case_id=case_id,
                                 src_idx=src,
-                                dst_idx=sink,
+                                dst_idx=dst_idx,
                                 amount_paise=amt,
-                                channel="ATM_CASHOUT",
+                                channel=ch,
                                 is_victim_payment=False,
                                 victim_account_id="",
                             )
@@ -332,6 +382,7 @@ def plan_rings(
         ring_by_idx=ring_by_idx,
         recruited_by_idx=recruited_by_idx,
         mule_set=mule_set,
+        dormant_mules=dormant_mules,
         all_involved=all_involved,
         scheduled_transfers=transfers,
         victim_cases=victim_cases,
@@ -341,11 +392,11 @@ def plan_rings(
 def _adjust_mule_age(
     pop: Population,
     idx: int,
-    start_us: int,
+    reference_us: int,
     cfg: SimConfig,
     rng: np.random.Generator,
 ) -> None:
     lo = max(0, cfg.mule_age_min_days)
     hi = max(lo + 1, cfg.mule_age_max_days)
     age_days = int(rng.integers(lo, hi))
-    pop.opened_at_us[idx] = start_us - age_days * DAY_US
+    pop.opened_at_us[idx] = reference_us - age_days * DAY_US

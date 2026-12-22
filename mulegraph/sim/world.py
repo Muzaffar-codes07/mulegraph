@@ -113,6 +113,9 @@ class World:
         mule_mask = np.zeros(len(pop.account_ids), dtype=bool)
         for m_idx in ring_plan.mule_set:
             mule_mask[m_idx] = True
+        dormant_mask = np.zeros(len(pop.account_ids), dtype=bool)
+        for d_idx in ring_plan.dormant_mules:
+            dormant_mask[d_idx] = True
 
         # Active share for recruited mules based on difficulty dial camouflage
         camo = cfg.camouflage
@@ -187,7 +190,11 @@ class World:
                     if len(p2m_targets)
                     else norm_srcs
                 )
-                norm_dst_p2p = rng.choice(reg_indices, size=n_norm, replace=True)
+                contact_cols = rng.integers(0, pop.p2p_contacts.shape[1], size=n_norm)
+                contact_dsts = pop.p2p_contacts[norm_srcs, contact_cols]
+                random_dsts = rng.choice(reg_indices, size=n_norm, replace=True)
+                use_contact = rng.random(n_norm) < 0.85
+                norm_dst_p2p = np.where(use_contact, contact_dsts, random_dsts)
                 norm_amts = np.clip(
                     np.round(rng.lognormal(mean=np.log(45_000), sigma=0.95, size=n_norm) / 100.0)
                     * 100,
@@ -247,7 +254,9 @@ class World:
                         int(norm_amts[ei]),
                         "P2M" if norm_is_p2m[ei] else "P2P",
                         mule_mask,
+                        dormant_mask,
                         recruited_arr,
+                        pop.opened_at_us,
                         camo,
                         balances,
                         tainted_total,
@@ -401,14 +410,18 @@ class World:
         amt: int,
         channel: str,
         mule_mask: np.ndarray,
+        dormant_mask: np.ndarray,
         recruited_arr: np.ndarray,
+        opened_at_us: np.ndarray,
         camo: float,
         balances: np.ndarray,
         tainted_total: np.ndarray,
         record_payment,
         rng: np.random.Generator,
     ) -> None:
-        if src == dst:
+        if src == dst or ts_us < int(opened_at_us[src]):
+            return
+        if dormant_mask[src] and ts_us < recruited_arr[src]:
             return
         # Camouflage dial: recruited mules keep only `camo` share of normal activity
         if mule_mask[src] and ts_us >= recruited_arr[src] and rng.random() > camo:
@@ -450,7 +463,7 @@ class World:
             moved = ledger.transfer(tr.scam_case_id, tr.src_idx, tr.dst_idx, tid, tr.ts_us, amt)
             tainted_total[tr.src_idx] -= moved
             tainted_total[tr.dst_idx] += moved
-            if tr.dst_idx < pop.n_regular:
+            if tr.dst_idx < pop.n_regular and pop.personas[tr.dst_idx] != "merchant":
                 first_scam_in.setdefault(tr.dst_idx, tr.ts_us)
 
     def _collect_income_credits_hour(

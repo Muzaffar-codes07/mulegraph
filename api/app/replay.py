@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from datetime import datetime, timedelta
 
-from fastapi import APIRouter, Query, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, HTTPException, Query, WebSocket, WebSocketDisconnect
 from sqlalchemy import select
 from starlette.concurrency import run_in_threadpool
 
@@ -175,9 +175,13 @@ async def replay_ws(
                         await asyncio.sleep(per_msg_sleep)
 
             # Emit hourly queue update without blocking the event loop
-            cutoff, items = await run_in_threadpool(
-                _compute_queue_sync, target_level, day, model, h_end
-            )
+            try:
+                cutoff, items = await run_in_threadpool(
+                    _compute_queue_sync, target_level, day, model, h_end
+                )
+            except HTTPException as exc:
+                await ws.send_json({"type": "error", "detail": exc.detail})
+                break
             queued_accounts = {it.account_id for it in items}
             await ws.send_json(
                 {

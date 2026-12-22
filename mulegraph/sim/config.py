@@ -7,59 +7,18 @@ from pathlib import Path
 
 import yaml
 
-# Difficulty dial starting values from 04 TRD.
-LEVEL_DEFAULTS: dict[int, dict[str, int | float]] = {
-    1: {
-        "camouflage": 0.0,
-        "delay_median_min": 10.0,
-        "hops_min": 1,
-        "hops_max": 1,
-        "split_min_paise": 5_000_000,  # ₹50,000 round chunks
-        "split_max_paise": 5_000_000,
-        "mule_age_min_days": 0,
-        "mule_age_max_days": 7,
-    },
-    2: {
-        "camouflage": 0.25,
-        "delay_median_min": 60.0,
-        "hops_min": 2,
-        "hops_max": 2,
-        "split_min_paise": 1_000_000,  # ₹10,000-20,000
-        "split_max_paise": 2_000_000,
-        "mule_age_min_days": 1,
-        "mule_age_max_days": 30,
-    },
-    3: {
-        "camouflage": 0.50,
-        "delay_median_min": 240.0,
-        "hops_min": 2,
-        "hops_max": 3,
-        "split_min_paise": 500_000,  # ₹5,000-15,000
-        "split_max_paise": 1_500_000,
-        "mule_age_min_days": 7,
-        "mule_age_max_days": 400,
-    },
-    4: {
-        "camouflage": 0.75,
-        "delay_median_min": 720.0,
-        "hops_min": 3,
-        "hops_max": 3,
-        "split_min_paise": 200_000,  # uneven under ₹10,000
-        "split_max_paise": 990_000,
-        "mule_age_min_days": 180,
-        "mule_age_max_days": 900,
-    },
-    5: {
-        "camouflage": 1.0,
-        "delay_median_min": 2160.0,
-        "hops_min": 3,
-        "hops_max": 4,
-        "split_min_paise": 100_000,  # uneven under ₹5,000
-        "split_max_paise": 490_000,
-        "mule_age_min_days": 365,
-        "mule_age_max_days": 1460,
-    },
-}
+CONFIGS_DIR = Path(__file__).resolve().parents[2] / "configs" / "sim"
+
+
+def _load_level_yaml(level: int) -> dict[str, int | float]:
+    """Load canonical difficulty-dial settings from configs/sim/level{level}.yaml."""
+    if not 1 <= level <= 5:
+        raise ValueError(f"level must be 1..5, got {level}")
+    path = CONFIGS_DIR / f"level{level}.yaml"
+    if not path.exists():
+        raise FileNotFoundError(f"Missing simulator config: {path}")
+    raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    return {k: v for k, v in raw.items() if k != "level"}
 
 
 @dataclass(frozen=True)
@@ -87,7 +46,7 @@ class SimConfig:
     test_window_fraction: float = 1.0 / 3.0
 
     def __post_init__(self) -> None:
-        if self.level not in LEVEL_DEFAULTS:
+        if not 1 <= self.level <= 5:
             raise ValueError(f"level must be 1..5, got {self.level}")
         if not 1 <= self.n_banks <= 8:
             raise ValueError(f"n_banks must be 1..8, got {self.n_banks}")
@@ -98,9 +57,7 @@ class SimConfig:
 
     @classmethod
     def for_level(cls, level: int, seed: int = 42, **overrides: object) -> SimConfig:
-        if level not in LEVEL_DEFAULTS:
-            raise ValueError(f"level must be 1..5, got {level}")
-        params: dict[str, object] = {"level": level, "seed": seed, **LEVEL_DEFAULTS[level]}
+        params: dict[str, object] = {"level": level, "seed": seed, **_load_level_yaml(level)}
         params.update(overrides)
         return cls(**params)  # type: ignore[arg-type]
 

@@ -7,12 +7,13 @@ from pathlib import Path
 
 ENV = os.getenv("MULEGRAPH_ENV", "dev").strip().lower()
 DEV_JWT_FALLBACK = "dev-only-change-me-in-env-file"
+PLACEHOLDER_JWT_SECRETS = {"", "change-me", DEV_JWT_FALLBACK}
 
 DATABASE_URL = os.getenv(
     "DATABASE_URL",
     "postgresql+psycopg://mule:mule@localhost:5434/mulegraph",
 )
-JWT_SECRET = os.getenv("JWT_SECRET", DEV_JWT_FALLBACK)
+JWT_SECRET = os.getenv("JWT_SECRET", "")
 JWT_ALGORITHM = "HS256"
 JWT_EXPIRE_HOURS = 8
 
@@ -26,8 +27,8 @@ RESULTS_DIR = Path(os.getenv("RESULTS_DIR", "results"))
 
 
 def validate_runtime_config() -> None:
-    """Fail fast if production mode is missing an explicit JWT_SECRET."""
-    if ENV in ("prod", "production") and (not JWT_SECRET or JWT_SECRET == DEV_JWT_FALLBACK):
+    """Fail fast in every mode if JWT_SECRET is missing, a placeholder, or too short."""
+    if JWT_SECRET in PLACEHOLDER_JWT_SECRETS or len(JWT_SECRET) < 32:
         raise RuntimeError(
-            "JWT_SECRET must be set to a strong non-default value when MULEGRAPH_ENV=production."
+            "JWT_SECRET must be set to a non-placeholder secret of at least 32 characters."
         )

@@ -1,6 +1,6 @@
 # MuleGraph Data Contracts
 
-Source of truth: `06 Protocol and data` in technical documentation, enforced in code by [mulegraph/io.py](file:///c:/Users/Saharsha/Downloads/Projects/mulegraph/mulegraph/io.py) and [mulegraph/truth.py](file:///c:/Users/Saharsha/Downloads/Projects/mulegraph/mulegraph/truth.py).
+Source of truth: `06 Protocol and data` in technical documentation, enforced in code by [`mulegraph/io.py`](../mulegraph/io.py) and [`mulegraph/truth.py`](../mulegraph/truth.py).
 
 ## Global Conventions
 

@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import sys
 from datetime import datetime, timedelta
 from pathlib import Path
+from types import ModuleType, SimpleNamespace
 
 import pandas as pd
 import pytest
@@ -13,6 +15,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 from starlette.websockets import WebSocketDisconnect
 
+from api.app import config as api_config
 from api.app import main as api_main
 from api.app import replay as api_replay
 from api.app.db import Base, get_db
@@ -90,6 +93,7 @@ def api_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         finally:
             db.close()
 
+    monkeypatch.setattr(api_config, "JWT_SECRET", "test-secret-key-at-least-32-bytes-long")
     api_main.app.dependency_overrides[get_db] = override_get_db
     monkeypatch.setattr(api_main, "SessionLocal", TestingSession)
     monkeypatch.setattr(api_main, "engine", engine)
@@ -172,7 +176,29 @@ def test_auth_roles(api_env) -> None:
     )
 
 
-def test_accounts_alerts_and_graph(api_env) -> None:
+def _install_fake_queue(monkeypatch: pytest.MonkeyPatch) -> None:
+    mod = ModuleType("mulegraph.queue")
+
+    def queue_at(
+        checkpoint: pd.Timestamp,
+        scores: pd.DataFrame,
+        already_alerted: set[str],
+        closed: set[str],
+        budget: int = 50,
+    ) -> pd.Series:
+        day_start = checkpoint.floor("D")
+        today = scores[(scores["ts"] > day_start) & (scores["ts"] <= checkpoint)]
+        if today.empty:
+            return pd.Series(dtype=float)
+        best = today.groupby("account_id")["score"].max()
+        best = best.drop(labels=list(already_alerted | closed), errors="ignore")
+        return best.nlargest(budget)
+
+    mod.queue_at = queue_at  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "mulegraph.queue", mod)
+
+
+def test_accounts_alerts_and_graph(api_env, monkeypatch: pytest.MonkeyPatch) -> None:
     client, _sf, _dd = api_env
     tok = _login(client, "priya", "priya123")
 
@@ -193,6 +219,11 @@ def test_accounts_alerts_and_graph(api_env) -> None:
     assert pays.status_code == 200
     assert len(pays.json()["items"]) == 15
 
+    # Returns 501 until mulegraph.queue exists
+    alerts_unimpl = client.get("/alerts?day=1&model=mulegraph", headers=_headers(tok))
+    assert alerts_unimpl.status_code == 501
+
+    _install_fake_queue(monkeypatch)
     alerts = client.get("/alerts?day=1&model=mulegraph", headers=_headers(tok))
     assert alerts.status_code == 200
     assert len(alerts.json()["items"]) == 5
@@ -214,6 +245,14 @@ def test_case_actions_audit(api_env) -> None:
     )
     assert r1.status_code == 200
     assert r1.json()["status"] == "FROZEN"
+
+    # Closed cases cannot be flipped to FALSE without an admin reopen
+    flip = client.post(
+        f"/cases/{aid}/action",
+        json={"action": "false_alarm", "note": "Should be rejected"},
+        headers=_headers(inv_tok),
+    )
+    assert flip.status_code == 400
 
     r2 = client.post(
         f"/cases/{aid}/action",
@@ -241,7 +280,9 @@ def test_case_actions_audit(api_env) -> None:
         assert cnt == 3
 
 
-def test_trace_respects_as_of_and_freeze_list(api_env) -> None:
+def test_trace_respects_as_of_and_freeze_list(api_env, monkeypatch: pytest.MonkeyPatch) -> None:
+    import mulegraph.trace as trace_mod
+
     client, _sf, _dd = api_env
     tok = _login(client, "priya", "priya123")
 
@@ -251,6 +292,46 @@ def test_trace_respects_as_of_and_freeze_list(api_env) -> None:
     cid = comps.json()[0]["complaint_id"]
     as_of_expected = pd.Timestamp(comps.json()[0]["reported_at"])
 
+    # Returns 501 until mulegraph.trace.trace exists
+    tr_unimpl = client.post(
+        "/trace", json={"complaint_id": cid, "rule": "fifo"}, headers=_headers(tok)
+    )
+    assert tr_unimpl.status_code == 501
+
+    def fake_trace(
+        complaint,
+        payments_df,
+        balances,
+        scores=None,
+        rule="fifo",
+        max_hops=4,
+        window=timedelta(days=7),
+    ):
+        assert payments_df["ts"].le(complaint.reported_at).all() if not payments_df.empty else True
+        return SimpleNamespace(
+            edges=[
+                SimpleNamespace(
+                    src=complaint.dst_account,
+                    dst=complaint.dst_account,
+                    tainted=complaint.amount_paise,
+                    hop=1,
+                )
+            ],
+            freeze_list=[
+                SimpleNamespace(
+                    account_id=complaint.dst_account,
+                    bank_id="A",
+                    tainted_held=complaint.amount_paise,
+                    recoverable=min(
+                        complaint.amount_paise, max(0, balances.get(complaint.dst_account, 0))
+                    ),
+                )
+            ],
+            lost_to_cashout=0,
+            untraced=0,
+        )
+
+    monkeypatch.setattr(trace_mod, "trace", fake_trace, raising=False)
     tr = client.post("/trace", json={"complaint_id": cid, "rule": "fifo"}, headers=_headers(tok))
     assert tr.status_code == 200, tr.text
     body = tr.json()
@@ -291,7 +372,8 @@ def test_admin_reset(api_env) -> None:
     assert missing.status_code == 404
 
 
-def test_replay_ws(api_env) -> None:
+def test_replay_ws(api_env, monkeypatch: pytest.MonkeyPatch) -> None:
+    _install_fake_queue(monkeypatch)
     client, _sf, _dd = api_env
     tok = _login(client, "priya", "priya123")
     events: list[dict] = []

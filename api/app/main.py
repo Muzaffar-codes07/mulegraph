@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from api.app import config, replay
 from api.app.auth import seed_default_users
-from api.app.db import Base, SessionLocal, engine, get_db
+from api.app.db import SessionLocal, get_db
 from api.app.models import DatasetRow
 from api.app.routers import (
     accounts,
@@ -36,9 +36,7 @@ logger = logging.getLogger(__name__)
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     config.validate_runtime_config()
     try:
-        # Alembic manages production PostgreSQL; create_all supports dev/SQLite tests.
-        if config.ENV in ("dev", "test", "demo"):
-            Base.metadata.create_all(bind=engine)
+        # Tables are managed exclusively by Alembic migrations.
         if config.SEED_DEFAULT_USERS:
             with SessionLocal() as db:
                 seed_default_users(db)

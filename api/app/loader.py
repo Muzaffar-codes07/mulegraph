@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import argparse
 import json
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pandas as pd
@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 
 from api.app import config
 from api.app.auth import seed_default_users
-from api.app.db import Base, SessionLocal, engine
+from api.app.db import SessionLocal
 from api.app.models import (
     AccountRow,
     AccountTruthRow,
@@ -56,7 +56,6 @@ def load_dataset_into_db(
     Re-running for the same level replaces that level's immutable dataset rows cleanly
     without duplicating records or touching investigator cases/audit logs.
     """
-    Base.metadata.create_all(bind=db.get_bind())
     seed_default_users(db)
 
     ds = io.read_dataset(data_dir)
@@ -226,7 +225,7 @@ def load_dataset_into_db(
         db.add(ds_row)
 
     ds_row.seed = int(ds.meta.seed)
-    ds_row.loaded_at = datetime.utcnow()
+    ds_row.loaded_at = datetime.now(UTC).replace(tzinfo=None)
     ds_row.active = activate
     ds_row.n_accounts = int(ds.meta.n_accounts)
     ds_row.n_payments = int(ds.meta.n_payments)
@@ -251,7 +250,6 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     data_dir = args.data or (config.DATA_DIR / "sim" / f"level{args.level}_seed{args.seed}")
-    Base.metadata.create_all(bind=engine)
     with SessionLocal() as db:
         ds_row = load_dataset_into_db(
             db,

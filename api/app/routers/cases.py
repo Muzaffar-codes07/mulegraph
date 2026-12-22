@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import desc, select
@@ -35,7 +35,7 @@ def case_action(
             detail="Only an admin can reopen a closed case",
         )
 
-    now = datetime.utcnow()
+    now = datetime.now(UTC).replace(tzinfo=None)
     case = db.execute(
         select(CaseRow).where(CaseRow.level == target_level, CaseRow.account_id == account_id)
     ).scalar_one_or_none()
@@ -54,6 +54,12 @@ def case_action(
 
     prev_status = case.status
     notes = list(case.notes or [])
+
+    if body.action in ("freeze", "false_alarm") and prev_status != "NEW":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Cannot {body.action} a case with status {prev_status}; reopen it first",
+        )
 
     if body.action == "freeze":
         case.status = "FROZEN"
@@ -105,9 +111,11 @@ def case_action(
 @router.get("/{account_id}/audit", response_model=list[AuditEntryResponse])
 def get_case_audit(
     account_id: str,
+    level: int | None = Query(default=None),
     db: Session = Depends(get_db),
     _: UserRow = Depends(get_current_user),
 ) -> list[AuditEntryResponse]:
+    target_level = get_active_level(db, level)
     rows = (
         db.execute(
             select(AuditLogRow)
@@ -127,4 +135,5 @@ def get_case_audit(
             detail=dict(r.detail or {}),
         )
         for r in rows
+        if (r.detail or {}).get("level") == target_level
     ]

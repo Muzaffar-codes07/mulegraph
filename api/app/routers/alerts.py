@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import desc, func, select
 from sqlalchemy.orm import Session
 
@@ -55,30 +55,26 @@ def compute_queue_items(
     if not score_rows:
         return cutoff, []
 
-    best_rows: list[tuple[str, float]] = []
     try:
         import pandas as pd
         from mulegraph.queue import queue_at  # type: ignore[import-not-found]
+    except ModuleNotFoundError as exc:
+        if exc.name == "mulegraph.queue":
+            raise HTTPException(
+                status_code=501,
+                detail="mulegraph.queue is not implemented yet",
+            ) from exc
+        raise
 
-        df = pd.DataFrame(score_rows, columns=["account_id", "ts", "score"])
-        top_series = queue_at(
-            pd.Timestamp(cutoff),
-            df,
-            already_alerted=set(),
-            closed=closed_set,
-            budget=budget,
-        )
-        best_rows = [(str(aid), float(sc)) for aid, sc in top_series.items()]
-    except ImportError:
-        # Clean fallback matching 04 TRD queue_at rule until Muzaffar pushes mulegraph/queue.py
-        best_map: dict[str, float] = {}
-        for aid, _ts, sc in score_rows:
-            if aid in closed_set:
-                continue
-            val = float(sc)
-            if aid not in best_map or val > best_map[aid]:
-                best_map[aid] = val
-        best_rows = sorted(best_map.items(), key=lambda kv: (-kv[1], kv[0]))[:budget]
+    df = pd.DataFrame(score_rows, columns=["account_id", "ts", "score"])
+    top_series = queue_at(
+        pd.Timestamp(cutoff),
+        df,
+        already_alerted=set(),
+        closed=closed_set,
+        budget=budget,
+    )
+    best_rows = [(str(aid), float(sc)) for aid, sc in top_series.items()]
 
     if not best_rows:
         return cutoff, []
