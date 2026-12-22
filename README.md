@@ -8,6 +8,10 @@ All data is synthetic. No real UPI or bank data is used anywhere in this project
 
 **Status:** skeleton. The data contracts, the API's `/health` check and the CI checks work. The simulator, models, tracing and screens are not built yet, so `make toy`, `make pipeline`, `make experiments` and `make load` fail until they are.
 
+## What to work on
+
+Every task is a GitHub issue. [Issue #7](https://github.com/Muzaffar-codes07/mulegraph/issues/7) lists them in order, with who is waiting for whom, and the [project board](https://github.com/users/Muzaffar-codes07/projects/3) shows the same tasks by week. [AGENTS.md](AGENTS.md) has the working rules, for people and for AI tools. The full plan is in [docs/plan](docs/plan/README.md).
+
 ## Set up
 
 You need Python 3.11 or 3.12, [uv](https://docs.astral.sh/uv/), Node 24, Docker Desktop and GNU Make (`winget install astral-sh.uv ezwinports.make` on Windows).
