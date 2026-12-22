@@ -96,13 +96,13 @@ def api_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(api_config, "JWT_SECRET", "test-secret-key-at-least-32-bytes-long")
     api_main.app.dependency_overrides[get_db] = override_get_db
     monkeypatch.setattr(api_main, "SessionLocal", TestingSession)
-    monkeypatch.setattr(api_main, "engine", engine)
     monkeypatch.setattr(api_replay, "SessionLocal", TestingSession)
 
-    client = TestClient(api_main.app)
-    yield client, TestingSession, data_dir
-
-    api_main.app.dependency_overrides.clear()
+    try:
+        client = TestClient(api_main.app)
+        yield client, TestingSession, data_dir
+    finally:
+        api_main.app.dependency_overrides.clear()
 
 
 def _login(client: TestClient, username: str, password: str) -> str:
