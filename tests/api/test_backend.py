@@ -186,7 +186,7 @@ def _install_fake_queue(monkeypatch: pytest.MonkeyPatch) -> None:
         closed: set[str],
         budget: int = 50,
     ) -> pd.Series:
-        day_start = checkpoint.floor("D")
+        day_start = (checkpoint - pd.Timedelta(microseconds=1)).floor("D")
         today = scores[(scores["ts"] > day_start) & (scores["ts"] <= checkpoint)]
         if today.empty:
             return pd.Series(dtype=float)
