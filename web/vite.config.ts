@@ -8,5 +8,6 @@ export default defineConfig({
   test: {
     environment: "jsdom",
     setupFiles: ["./src/test/setup.ts"],
+    env: { VITE_USE_MOCKS: "true" },
   },
 });

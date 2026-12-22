@@ -1,4 +1,3 @@
-import { mockFetch } from "./mock";
 import type { AlertsResponse, HealthResponse, LoginRequest, LoginResponse, ModelName } from "./types";
 
 const API_URL = import.meta.env.VITE_API_URL ?? "http://localhost:8000";
@@ -31,7 +30,7 @@ export function registerUnauthorizedHandler(handler: (() => void) | null): void 
 }
 
 export function isMockMode(): boolean {
-  return import.meta.env.VITE_USE_MOCKS !== "false";
+  return import.meta.env.VITE_USE_MOCKS === "true";
 }
 
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
@@ -45,7 +44,8 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
 
   const requestInit: RequestInit = { ...init, headers };
 
-  if (isMockMode()) {
+  if (import.meta.env.VITE_USE_MOCKS === "true") {
+    const { mockFetch } = await import("./mock");
     const res = await mockFetch(path, requestInit);
     if (res.status >= 400) {
       const detail =

@@ -109,26 +109,30 @@ export function LoginPage() {
             </Stack>
           </form>
 
-          <Divider label="Demo accounts" labelPosition="center" />
+          {import.meta.env.VITE_USE_MOCKS === "true" && (
+            <>
+              <Divider label="Demo accounts" labelPosition="center" />
 
-          <Group grow>
-            <Button
-              variant="light"
-              size="xs"
-              color="blue"
-              onClick={() => fillDemoUser("priya", "priya123")}
-            >
-              Priya (Investigator)
-            </Button>
-            <Button
-              variant="light"
-              size="xs"
-              color="grape"
-              onClick={() => fillDemoUser("admin", "admin123")}
-            >
-              Admin
-            </Button>
-          </Group>
+              <Group grow>
+                <Button
+                  variant="light"
+                  size="xs"
+                  color="blue"
+                  onClick={() => fillDemoUser("priya", "priya123")}
+                >
+                  Priya (Investigator)
+                </Button>
+                <Button
+                  variant="light"
+                  size="xs"
+                  color="grape"
+                  onClick={() => fillDemoUser("admin", "admin123")}
+                >
+                  Admin
+                </Button>
+              </Group>
+            </>
+          )}
         </Stack>
       </Paper>
     </Center>
