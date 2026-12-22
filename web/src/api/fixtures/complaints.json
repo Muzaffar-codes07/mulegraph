@@ -1,0 +1,26 @@
+[
+  {
+    "complaint_id": "C0221",
+    "victim_account": "A008812",
+    "amount_paise": 34000000,
+    "reported_at": "2026-07-04T16:15:00"
+  },
+  {
+    "complaint_id": "C0222",
+    "victim_account": "A003109",
+    "amount_paise": 18500000,
+    "reported_at": "2026-07-04T18:40:00"
+  },
+  {
+    "complaint_id": "C0223",
+    "victim_account": "A011402",
+    "amount_paise": 9500000,
+    "reported_at": "2026-07-04T20:05:00"
+  },
+  {
+    "complaint_id": "C0224",
+    "victim_account": "A006291",
+    "amount_paise": 4800000,
+    "reported_at": "2026-07-04T21:30:00"
+  }
+]

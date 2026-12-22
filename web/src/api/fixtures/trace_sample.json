@@ -1,0 +1,64 @@
+{
+  "fifo": {
+    "trace_id": "TRC-C0221-FIFO",
+    "as_of": "2026-07-04T16:15:00",
+    "stolen_paise": 34000000,
+    "lost_to_cashout_paise": 11200000,
+    "untraced_paise": 1450000,
+    "nodes": [
+      { "id": "A008812", "label": "Victim A008812", "hop": 0 },
+      { "id": "A010482", "label": "A010482 (Bank C)", "hop": 1 },
+      { "id": "A011847", "label": "A011847 (Bank A)", "hop": 1 },
+      { "id": "A015520", "label": "A015520 (Bank F)", "hop": 2 },
+      { "id": "A009114", "label": "A009114 (Bank B)", "hop": 2 },
+      { "id": "A016738", "label": "A016738 (Bank B)", "hop": 2 },
+      { "id": "CASH_F", "label": "ATM Cash-out (Bank F)", "hop": 3 }
+    ],
+    "links": [
+      { "source": "A008812", "target": "A010482", "amount_paise": 19500000 },
+      { "source": "A008812", "target": "A011847", "amount_paise": 14500000 },
+      { "source": "A010482", "target": "A015520", "amount_paise": 11800000 },
+      { "source": "A010482", "target": "A009114", "amount_paise": 6250000 },
+      { "source": "A011847", "target": "A016738", "amount_paise": 9000000 },
+      { "source": "A011847", "target": "CASH_F", "amount_paise": 5500000 },
+      { "source": "A015520", "target": "CASH_F", "amount_paise": 3600000 },
+      { "source": "A009114", "target": "CASH_F", "amount_paise": 2100000 }
+    ],
+    "freeze_list": [
+      { "account_id": "A016738", "bank": "B", "tainted_held_paise": 9000000, "recoverable_paise": 9000000 },
+      { "account_id": "A015520", "bank": "F", "tainted_held_paise": 8200000, "recoverable_paise": 8200000 },
+      { "account_id": "A009114", "bank": "B", "tainted_held_paise": 4150000, "recoverable_paise": 4150000 }
+    ]
+  },
+  "proportional": {
+    "trace_id": "TRC-C0221-PROP",
+    "as_of": "2026-07-04T16:15:00",
+    "stolen_paise": 34000000,
+    "lost_to_cashout_paise": 11850000,
+    "untraced_paise": 1650000,
+    "nodes": [
+      { "id": "A008812", "label": "Victim A008812", "hop": 0 },
+      { "id": "A010482", "label": "A010482 (Bank C)", "hop": 1 },
+      { "id": "A011847", "label": "A011847 (Bank A)", "hop": 1 },
+      { "id": "A015520", "label": "A015520 (Bank F)", "hop": 2 },
+      { "id": "A009114", "label": "A009114 (Bank B)", "hop": 2 },
+      { "id": "A016738", "label": "A016738 (Bank B)", "hop": 2 },
+      { "id": "CASH_F", "label": "ATM Cash-out (Bank F)", "hop": 3 }
+    ],
+    "links": [
+      { "source": "A008812", "target": "A010482", "amount_paise": 19500000 },
+      { "source": "A008812", "target": "A011847", "amount_paise": 14500000 },
+      { "source": "A010482", "target": "A015520", "amount_paise": 11400000 },
+      { "source": "A010482", "target": "A009114", "amount_paise": 6450000 },
+      { "source": "A011847", "target": "A016738", "amount_paise": 8650000 },
+      { "source": "A011847", "target": "CASH_F", "amount_paise": 5850000 },
+      { "source": "A015520", "target": "CASH_F", "amount_paise": 3800000 },
+      { "source": "A009114", "target": "CASH_F", "amount_paise": 2200000 }
+    ],
+    "freeze_list": [
+      { "account_id": "A016738", "bank": "B", "tainted_held_paise": 8650000, "recoverable_paise": 8650000 },
+      { "account_id": "A015520", "bank": "F", "tainted_held_paise": 7600000, "recoverable_paise": 7600000 },
+      { "account_id": "A009114", "bank": "B", "tainted_held_paise": 4250000, "recoverable_paise": 4250000 }
+    ]
+  }
+}

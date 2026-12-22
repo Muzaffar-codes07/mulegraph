@@ -1,5 +1,22 @@
-import { getMockAlerts, MOCK_USERS } from "./fixtures";
-import type { AlertsResponse, HealthResponse, LoginRequest, LoginResponse, ModelName } from "./types";
+import {
+  getMockAccountDetail,
+  getMockAccountGraph,
+  getMockAlerts,
+  getMockCaseAudit,
+  MOCK_COMPLAINTS,
+  MOCK_RESULTS,
+  MOCK_REVEAL_DAY34,
+  MOCK_TRACES,
+  MOCK_USERS,
+} from "./fixtures";
+import type {
+  AlertsResponse,
+  HealthResponse,
+  LoginRequest,
+  LoginResponse,
+  ModelName,
+  TraceRequest,
+} from "./types";
 
 export interface MockResponse {
   status: number;
@@ -47,6 +64,54 @@ export async function mockFetch(path: string, init?: RequestInit): Promise<MockR
     const at = url.searchParams.get("at") ?? undefined;
     const body: AlertsResponse = getMockAlerts(day, model, at);
     return { status: 200, body };
+  }
+
+  const graphMatch = url.pathname.match(/^\/accounts\/([^/]+)\/graph$/);
+  if (graphMatch && method === "GET") {
+    const accountId = decodeURIComponent(graphMatch[1]!);
+    const graph = getMockAccountGraph(accountId);
+    if (!graph) {
+      return { status: 404, body: { detail: `Account ${accountId} not found.` } };
+    }
+    return { status: 200, body: graph };
+  }
+
+  const accountMatch = url.pathname.match(/^\/accounts\/([^/]+)$/);
+  if (accountMatch && method === "GET") {
+    const accountId = decodeURIComponent(accountMatch[1]!);
+    const detail = getMockAccountDetail(accountId);
+    if (!detail) {
+      return { status: 404, body: { detail: `Account ${accountId} not found.` } };
+    }
+    return { status: 200, body: detail };
+  }
+
+  const auditMatch = url.pathname.match(/^\/cases\/([^/]+)\/audit$/);
+  if (auditMatch && method === "GET") {
+    const accountId = decodeURIComponent(auditMatch[1]!);
+    return { status: 200, body: getMockCaseAudit(accountId) };
+  }
+
+  if (url.pathname === "/complaints" && method === "GET") {
+    return { status: 200, body: MOCK_COMPLAINTS };
+  }
+
+  if (url.pathname === "/trace" && method === "POST") {
+    const payload = JSON.parse(String(init?.body ?? "{}")) as Partial<TraceRequest>;
+    const rule = payload.rule === "proportional" ? "proportional" : "fifo";
+    return { status: 200, body: MOCK_TRACES[rule] };
+  }
+
+  if (url.pathname === "/results" && method === "GET") {
+    return { status: 200, body: MOCK_RESULTS };
+  }
+
+  const revealMatch = url.pathname.match(/^\/replay\/(\d+)\/reveal$/);
+  if (revealMatch && method === "GET") {
+    if (!auth.includes("admin")) {
+      return { status: 403, body: { detail: "Admin access required." } };
+    }
+    return { status: 200, body: MOCK_REVEAL_DAY34 };
   }
 
   return { status: 404, body: { detail: `Mock route not implemented: ${method} ${url.pathname}` } };

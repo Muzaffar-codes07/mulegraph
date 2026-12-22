@@ -1,0 +1,151 @@
+{
+  "A010482": {
+    "account_id": "A010482",
+    "bank": "C",
+    "persona": "student",
+    "opened_at": "2026-05-14T10:20:00",
+    "balance_paise": 192000,
+    "score": 0.97,
+    "status": "NEW",
+    "reasons": [
+      {
+        "text": "Received ₹48,000 from 9 new senders in 3 hours, then sent 96% out within 20 minutes",
+        "feature": "pass_through_24h",
+        "value": 0.96,
+        "shap": 0.42
+      },
+      {
+        "text": "Received money from 9 new senders in the last 24 hours (none seen in prior 30 days)",
+        "feature": "new_senders_24h",
+        "value": 9,
+        "shap": 0.31
+      },
+      {
+        "text": "Connected to accounts that behave like mules across 5 external banks",
+        "feature": "network_pattern",
+        "value": 0.89,
+        "shap": 0.27
+      },
+      {
+        "text": "Median dwell time between incoming and outgoing transfers was 18 minutes",
+        "feature": "dwell_median_min",
+        "value": 18,
+        "shap": 0.19
+      },
+      {
+        "text": "86% of counterparties in the last 7 days are at other banks",
+        "feature": "cross_bank_share_7d",
+        "value": 0.86,
+        "shap": 0.12
+      }
+    ],
+    "recent_payments": [
+      { "txn_id": 904812, "ts": "2026-07-04T20:14:00", "direction": "out", "counterparty": "A015520", "amount_paise": 1800000 },
+      { "txn_id": 904799, "ts": "2026-07-04T20:08:00", "direction": "out", "counterparty": "A009114", "amount_paise": 1400000 },
+      { "txn_id": 904785, "ts": "2026-07-04T20:01:00", "direction": "out", "counterparty": "A016738", "amount_paise": 1400000 },
+      { "txn_id": 904751, "ts": "2026-07-04T19:52:00", "direction": "in", "counterparty": "A008812", "amount_paise": 1200000 },
+      { "txn_id": 904738, "ts": "2026-07-04T19:41:00", "direction": "in", "counterparty": "A004219", "amount_paise": 950000 },
+      { "txn_id": 904710, "ts": "2026-07-04T19:26:00", "direction": "in", "counterparty": "A012041", "amount_paise": 800000 },
+      { "txn_id": 904684, "ts": "2026-07-04T18:55:00", "direction": "in", "counterparty": "A003617", "amount_paise": 650000 },
+      { "txn_id": 904652, "ts": "2026-07-04T18:30:00", "direction": "in", "counterparty": "A014988", "amount_paise": 500000 },
+      { "txn_id": 904620, "ts": "2026-07-04T17:48:00", "direction": "in", "counterparty": "A007105", "amount_paise": 400000 },
+      { "txn_id": 904591, "ts": "2026-07-04T17:19:00", "direction": "in", "counterparty": "A018412", "amount_paise": 300000 },
+      { "txn_id": 904412, "ts": "2026-07-04T13:10:00", "direction": "out", "counterparty": "A019002", "amount_paise": 18000 }
+    ]
+  },
+  "A007731": {
+    "account_id": "A007731",
+    "bank": "A",
+    "persona": "salaried",
+    "opened_at": "2025-11-02T14:05:00",
+    "balance_paise": 845000,
+    "score": 0.95,
+    "status": "NEW",
+    "reasons": [
+      {
+        "text": "Dormant for 140 days, then moved ₹2,10,000 across 4 banks in 1 day",
+        "feature": "dormant_days_before",
+        "value": 140,
+        "shap": 0.39
+      },
+      {
+        "text": "Incoming 24h volume spiked 16.5x above 30-day average balance",
+        "feature": "balance_ratio",
+        "value": 16.5,
+        "shap": 0.28
+      },
+      {
+        "text": "Connected to accounts that behave like mules in Bank F and Bank B",
+        "feature": "network_pattern",
+        "value": 0.84,
+        "shap": 0.24
+      },
+      {
+        "text": "Sent 92% of incoming funds out within 26 minutes",
+        "feature": "pass_through_24h",
+        "value": 0.92,
+        "shap": 0.18
+      },
+      {
+        "text": "75% of outgoing transfers were exact multiples of ₹1,000",
+        "feature": "round_share_7d",
+        "value": 0.75,
+        "shap": 0.11
+      }
+    ],
+    "recent_payments": [
+      { "txn_id": 904510, "ts": "2026-07-04T19:32:00", "direction": "out", "counterparty": "A015520", "amount_paise": 7500000 },
+      { "txn_id": 904498, "ts": "2026-07-04T19:18:00", "direction": "out", "counterparty": "A011847", "amount_paise": 6500000 },
+      { "txn_id": 904480, "ts": "2026-07-04T19:05:00", "direction": "out", "counterparty": "A009412", "amount_paise": 5400000 },
+      { "txn_id": 904440, "ts": "2026-07-04T18:50:00", "direction": "in", "counterparty": "A003109", "amount_paise": 12500000 },
+      { "txn_id": 904415, "ts": "2026-07-04T18:36:00", "direction": "in", "counterparty": "A017004", "amount_paise": 8500000 }
+    ]
+  },
+  "A015520": {
+    "account_id": "A015520",
+    "bank": "F",
+    "persona": "student",
+    "opened_at": "2026-04-22T11:45:00",
+    "balance_paise": 8200000,
+    "score": 0.94,
+    "status": "FROZEN",
+    "reasons": [
+      {
+        "text": "Connected to 3 already-frozen mule accounts with 92% pass-through in 24 hours",
+        "feature": "network_pattern",
+        "value": 0.93,
+        "shap": 0.44
+      },
+      {
+        "text": "Sent ₹36,000 directly to ATM cash-out sink within 22 minutes of receipt",
+        "feature": "dwell_median_min",
+        "value": 22,
+        "shap": 0.29
+      },
+      {
+        "text": "Received ₹1,18,000 from flagged L1 account A010482",
+        "feature": "in_amt_24h",
+        "value": 118000,
+        "shap": 0.21
+      },
+      {
+        "text": "64% of transfers occurred between 00:00 and 05:00 IST",
+        "feature": "night_share_7d",
+        "value": 0.64,
+        "shap": 0.14
+      },
+      {
+        "text": "89% of counterparties are at external banks",
+        "feature": "cross_bank_share_7d",
+        "value": 0.89,
+        "shap": 0.09
+      }
+    ],
+    "recent_payments": [
+      { "txn_id": 904840, "ts": "2026-07-04T20:35:00", "direction": "out", "counterparty": "CASH_F", "amount_paise": 3600000 },
+      { "txn_id": 904812, "ts": "2026-07-04T20:14:00", "direction": "in", "counterparty": "A010482", "amount_paise": 1800000 },
+      { "txn_id": 904510, "ts": "2026-07-04T19:32:00", "direction": "in", "counterparty": "A007731", "amount_paise": 7500000 },
+      { "txn_id": 904320, "ts": "2026-07-04T14:15:00", "direction": "in", "counterparty": "A005813", "amount_paise": 2500000 }
+    ]
+  }
+}

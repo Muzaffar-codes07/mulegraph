@@ -19,3 +19,21 @@
 
 ### Verification
 - `npm --prefix web run typecheck`, `lint`, `test` (9/9 passed), and `build` all passed.
+
+## Week 2 (22–28 Dec 2026)
+
+### Built
+- **Account Investigation View (`B08`):**
+  - Installed `sigma` (`^4.1.4`), `graphology` (`^0.26.0`), and `graphology-layout-forceatlas2` (`^0.10.1`) in `web/`.
+  - Built `web/src/utils/graphLayout.ts` to transform 2-hop graph payloads into a directed `graphology` graph using a 2-hop radial layout refined by ForceAtlas2, enforcing the 200-node display cap (preserving the focus node and ranking remaining nodes by incident flow amount).
+  - Built `web/src/components/PaymentGraph.tsx` (Sigma v4 WebGL renderer with directed arrows, zoom/pan/reset controls, hover details, 200-node cap badge, and click-to-investigate navigation) and `web/src/components/ReasonList.tsx` (plain-English SHAP factors with feature and contribution metadata).
+  - Built `web/src/pages/Account.tsx` and wired `/accounts/:id` in `web/src/App.tsx` with account profile header, `rupees()` balance formatting, 2-hop payment graph, recent payments table, "Why Flagged" list, `B17` case-action placeholders, and read-only audit timeline.
+- **Screen JSON Fixtures Handoff (`Sun 27 Dec`):**
+  - Expanded `web/src/api/types.ts`, `web/src/api/client.ts`, `web/src/api/mock.ts`, and `web/src/api/fixtures/` to cover all remaining endpoints (`account_samples.json`, 110-node `graph_A010482.json`, `audit_sample.json`, `complaints.json`, `trace_sample.json`, `results.json`, `reveal_day34.json`) aligned with `06 Protocol and data`.
+
+### Decisions & Issues Hit
+- **Sigma v4 API & jsdom testing:** Sigma `4.1.4` uses `styles.edges.head = "arrow"` and `camera.zoomIn()` / `zoomOut()` / `reset()` (replacing v2/v3 `animatedZoom` methods) and reads `WebGL2RenderingContext` GL constants at import time. Added `WebGL2RenderingContext` constants and canvas `getContext` stubs in `web/src/test/setup.ts`, plus `testTimeout: 15000` in `web/vite.config.ts` to keep parallel Mantine + Vitest runs deterministic.
+- **Truth-leakage boundary:** Kept `reveal_day34.json` strictly behind the admin-only `/replay/{day}/reveal` mock route; investigator components never import or display ground-truth labels.
+
+### Verification
+- `npm --prefix web run typecheck`, `lint`, `test` (6 files, 15/15 passed), and `build` all passed.

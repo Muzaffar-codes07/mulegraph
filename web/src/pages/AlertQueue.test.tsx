@@ -5,8 +5,8 @@ import { afterEach, expect, test } from "vitest";
 
 import { setAuthToken } from "../api/client";
 import { AuthProvider } from "../auth/AuthContext";
+import { AccountPage } from "./Account";
 import { AlertsPage } from "./Alerts";
-import { PlaceholderPage } from "./PlaceholderPage";
 
 function renderAlerts() {
   setAuthToken("mock-jwt-priya-investigator");
@@ -16,17 +16,7 @@ function renderAlerts() {
         <MemoryRouter initialEntries={["/alerts"]}>
           <Routes>
             <Route path="/alerts" element={<AlertsPage />} />
-            <Route
-              path="/accounts/:id"
-              element={
-                <PlaceholderPage
-                  title="Account Investigation"
-                  description="Account details"
-                  ticket="B08"
-                  owner="Bhanu"
-                />
-              }
-            />
+            <Route path="/accounts/:id" element={<AccountPage />} />
           </Routes>
         </MemoryRouter>
       </AuthProvider>
@@ -93,5 +83,6 @@ test("clicking an alert row navigates to the account view", async () => {
   const row = await screen.findByTestId("alert-row-A010482");
   fireEvent.click(row);
 
-  expect(await screen.findByText("Account Investigation — A010482")).toBeTruthy();
+  expect(await screen.findByText("2-Hop Payment Network")).toBeTruthy();
+  expect(screen.getByText("Why Flagged")).toBeTruthy();
 });

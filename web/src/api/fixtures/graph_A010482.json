@@ -1,0 +1,1567 @@
+{
+  "nodes": [
+    {
+      "id": "A010482",
+      "bank": "C",
+      "score": 0.97,
+      "status": "NEW",
+      "center": true
+    },
+    {
+      "id": "A008812",
+      "bank": "A",
+      "score": 0.12,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A004219",
+      "bank": "B",
+      "score": 0.14,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A012041",
+      "bank": "D",
+      "score": 0.18,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A003617",
+      "bank": "E",
+      "score": 0.11,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A014988",
+      "bank": "A",
+      "score": 0.15,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A007105",
+      "bank": "F",
+      "score": 0.19,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A018412",
+      "bank": "G",
+      "score": 0.09,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A007731",
+      "bank": "A",
+      "score": 0.95,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A011847",
+      "bank": "A",
+      "score": 0.91,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A019002",
+      "bank": "C",
+      "score": 0.08,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A019003",
+      "bank": "C",
+      "score": 0.07,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A019004",
+      "bank": "B",
+      "score": 0.1,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A019005",
+      "bank": "C",
+      "score": 0.06,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A019006",
+      "bank": "D",
+      "score": 0.22,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A015520",
+      "bank": "F",
+      "score": 0.94,
+      "status": "FROZEN",
+      "center": false
+    },
+    {
+      "id": "A009114",
+      "bank": "B",
+      "score": 0.89,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A016738",
+      "bank": "B",
+      "score": 0.87,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A005813",
+      "bank": "C",
+      "score": 0.75,
+      "status": "FROZEN",
+      "center": false
+    },
+    {
+      "id": "A018205",
+      "bank": "D",
+      "score": 0.92,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A012490",
+      "bank": "C",
+      "score": 0.84,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A009412",
+      "bank": "G",
+      "score": 0.88,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A019007",
+      "bank": "C",
+      "score": 0.05,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A019008",
+      "bank": "C",
+      "score": 0.09,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A019009",
+      "bank": "A",
+      "score": 0.11,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "CASH_F",
+      "bank": "F",
+      "score": 0,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "CASH_B",
+      "bank": "B",
+      "score": 0,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "CASH_G",
+      "bank": "G",
+      "score": 0,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A020001",
+      "bank": "A",
+      "score": 0.68,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A020002",
+      "bank": "B",
+      "score": 0.12,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A020003",
+      "bank": "C",
+      "score": 0.16,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A020004",
+      "bank": "D",
+      "score": 0.2,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A020005",
+      "bank": "E",
+      "score": 0.24,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A020006",
+      "bank": "F",
+      "score": 0.08,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A020007",
+      "bank": "G",
+      "score": 0.12,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A020008",
+      "bank": "H",
+      "score": 0.68,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A020009",
+      "bank": "A",
+      "score": 0.2,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A020010",
+      "bank": "B",
+      "score": 0.24,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A020011",
+      "bank": "C",
+      "score": 0.08,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A020012",
+      "bank": "D",
+      "score": 0.12,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A020013",
+      "bank": "E",
+      "score": 0.16,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A020014",
+      "bank": "F",
+      "score": 0.2,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A020015",
+      "bank": "G",
+      "score": 0.68,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A020016",
+      "bank": "H",
+      "score": 0.08,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A020017",
+      "bank": "A",
+      "score": 0.12,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A020018",
+      "bank": "B",
+      "score": 0.16,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A020019",
+      "bank": "C",
+      "score": 0.2,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A020020",
+      "bank": "D",
+      "score": 0.24,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A020021",
+      "bank": "E",
+      "score": 0.08,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A020022",
+      "bank": "F",
+      "score": 0.68,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A020023",
+      "bank": "G",
+      "score": 0.16,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A020024",
+      "bank": "H",
+      "score": 0.2,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A020025",
+      "bank": "A",
+      "score": 0.24,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A020026",
+      "bank": "B",
+      "score": 0.08,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A020027",
+      "bank": "C",
+      "score": 0.12,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A020028",
+      "bank": "D",
+      "score": 0.16,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A020029",
+      "bank": "E",
+      "score": 0.68,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A020030",
+      "bank": "F",
+      "score": 0.24,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A020031",
+      "bank": "G",
+      "score": 0.08,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A020032",
+      "bank": "H",
+      "score": 0.12,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A020033",
+      "bank": "A",
+      "score": 0.16,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A020034",
+      "bank": "B",
+      "score": 0.2,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A020035",
+      "bank": "C",
+      "score": 0.24,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A020036",
+      "bank": "D",
+      "score": 0.68,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A020037",
+      "bank": "E",
+      "score": 0.12,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A020038",
+      "bank": "F",
+      "score": 0.16,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A020039",
+      "bank": "G",
+      "score": 0.2,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A020040",
+      "bank": "H",
+      "score": 0.24,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A020041",
+      "bank": "A",
+      "score": 0.08,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A020042",
+      "bank": "B",
+      "score": 0.12,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A020043",
+      "bank": "C",
+      "score": 0.72,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A020044",
+      "bank": "D",
+      "score": 0.77,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A020045",
+      "bank": "E",
+      "score": 0.82,
+      "status": "FROZEN",
+      "center": false
+    },
+    {
+      "id": "A020046",
+      "bank": "F",
+      "score": 0.87,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A020047",
+      "bank": "G",
+      "score": 0.92,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A020048",
+      "bank": "H",
+      "score": 0.72,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A020049",
+      "bank": "A",
+      "score": 0.77,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A020050",
+      "bank": "B",
+      "score": 0.82,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A020051",
+      "bank": "C",
+      "score": 0.87,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A020052",
+      "bank": "D",
+      "score": 0.92,
+      "status": "FROZEN",
+      "center": false
+    },
+    {
+      "id": "A020053",
+      "bank": "E",
+      "score": 0.72,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A020054",
+      "bank": "F",
+      "score": 0.77,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A020055",
+      "bank": "G",
+      "score": 0.82,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A020056",
+      "bank": "H",
+      "score": 0.87,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A020057",
+      "bank": "A",
+      "score": 0.92,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A020058",
+      "bank": "B",
+      "score": 0.72,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A020059",
+      "bank": "C",
+      "score": 0.77,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A020060",
+      "bank": "D",
+      "score": 0.82,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A020061",
+      "bank": "E",
+      "score": 0.12,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A020062",
+      "bank": "F",
+      "score": 0.17,
+      "status": "FALSE",
+      "center": false
+    },
+    {
+      "id": "A020063",
+      "bank": "G",
+      "score": 0.22,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A020064",
+      "bank": "H",
+      "score": 0.27,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A020065",
+      "bank": "A",
+      "score": 0.32,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A020066",
+      "bank": "B",
+      "score": 0.37,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A020067",
+      "bank": "C",
+      "score": 0.12,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A020068",
+      "bank": "D",
+      "score": 0.17,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A020069",
+      "bank": "E",
+      "score": 0.22,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A020070",
+      "bank": "F",
+      "score": 0.27,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A020071",
+      "bank": "G",
+      "score": 0.32,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A020072",
+      "bank": "H",
+      "score": 0.37,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A020073",
+      "bank": "A",
+      "score": 0.12,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A020074",
+      "bank": "B",
+      "score": 0.17,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A020075",
+      "bank": "C",
+      "score": 0.22,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A020076",
+      "bank": "D",
+      "score": 0.27,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A020077",
+      "bank": "E",
+      "score": 0.32,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A020078",
+      "bank": "F",
+      "score": 0.37,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A020079",
+      "bank": "G",
+      "score": 0.12,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A020080",
+      "bank": "H",
+      "score": 0.17,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A020081",
+      "bank": "A",
+      "score": 0.22,
+      "status": "NEW",
+      "center": false
+    },
+    {
+      "id": "A020082",
+      "bank": "B",
+      "score": 0.27,
+      "status": "NEW",
+      "center": false
+    }
+  ],
+  "edges": [
+    {
+      "src": "A008812",
+      "dst": "A010482",
+      "count": 1,
+      "amount_paise": 1200000,
+      "last_ts": "2026-07-04T19:52:00"
+    },
+    {
+      "src": "A004219",
+      "dst": "A010482",
+      "count": 1,
+      "amount_paise": 950000,
+      "last_ts": "2026-07-04T19:52:00"
+    },
+    {
+      "src": "A012041",
+      "dst": "A010482",
+      "count": 1,
+      "amount_paise": 800000,
+      "last_ts": "2026-07-04T19:52:00"
+    },
+    {
+      "src": "A003617",
+      "dst": "A010482",
+      "count": 1,
+      "amount_paise": 650000,
+      "last_ts": "2026-07-04T19:52:00"
+    },
+    {
+      "src": "A014988",
+      "dst": "A010482",
+      "count": 1,
+      "amount_paise": 500000,
+      "last_ts": "2026-07-04T19:52:00"
+    },
+    {
+      "src": "A007105",
+      "dst": "A010482",
+      "count": 1,
+      "amount_paise": 400000,
+      "last_ts": "2026-07-04T19:52:00"
+    },
+    {
+      "src": "A018412",
+      "dst": "A010482",
+      "count": 1,
+      "amount_paise": 300000,
+      "last_ts": "2026-07-04T19:52:00"
+    },
+    {
+      "src": "A007731",
+      "dst": "A010482",
+      "count": 1,
+      "amount_paise": 720000,
+      "last_ts": "2026-07-04T19:52:00"
+    },
+    {
+      "src": "A011847",
+      "dst": "A010482",
+      "count": 1,
+      "amount_paise": 610000,
+      "last_ts": "2026-07-04T19:52:00"
+    },
+    {
+      "src": "A019002",
+      "dst": "A010482",
+      "count": 1,
+      "amount_paise": 45000,
+      "last_ts": "2026-07-04T19:52:00"
+    },
+    {
+      "src": "A019003",
+      "dst": "A010482",
+      "count": 1,
+      "amount_paise": 32000,
+      "last_ts": "2026-07-04T19:52:00"
+    },
+    {
+      "src": "A019004",
+      "dst": "A010482",
+      "count": 1,
+      "amount_paise": 28000,
+      "last_ts": "2026-07-04T19:52:00"
+    },
+    {
+      "src": "A019005",
+      "dst": "A010482",
+      "count": 1,
+      "amount_paise": 19000,
+      "last_ts": "2026-07-04T19:52:00"
+    },
+    {
+      "src": "A019006",
+      "dst": "A010482",
+      "count": 1,
+      "amount_paise": 110000,
+      "last_ts": "2026-07-04T19:52:00"
+    },
+    {
+      "src": "A010482",
+      "dst": "A015520",
+      "count": 2,
+      "amount_paise": 1800000,
+      "last_ts": "2026-07-04T20:14:00"
+    },
+    {
+      "src": "A010482",
+      "dst": "A009114",
+      "count": 2,
+      "amount_paise": 1400000,
+      "last_ts": "2026-07-04T20:14:00"
+    },
+    {
+      "src": "A010482",
+      "dst": "A016738",
+      "count": 2,
+      "amount_paise": 1400000,
+      "last_ts": "2026-07-04T20:14:00"
+    },
+    {
+      "src": "A010482",
+      "dst": "A005813",
+      "count": 2,
+      "amount_paise": 820000,
+      "last_ts": "2026-07-04T20:14:00"
+    },
+    {
+      "src": "A010482",
+      "dst": "A018205",
+      "count": 2,
+      "amount_paise": 690000,
+      "last_ts": "2026-07-04T20:14:00"
+    },
+    {
+      "src": "A010482",
+      "dst": "A012490",
+      "count": 2,
+      "amount_paise": 510000,
+      "last_ts": "2026-07-04T20:14:00"
+    },
+    {
+      "src": "A010482",
+      "dst": "A009412",
+      "count": 2,
+      "amount_paise": 480000,
+      "last_ts": "2026-07-04T20:14:00"
+    },
+    {
+      "src": "A010482",
+      "dst": "A019007",
+      "count": 2,
+      "amount_paise": 18000,
+      "last_ts": "2026-07-04T20:14:00"
+    },
+    {
+      "src": "A010482",
+      "dst": "A019008",
+      "count": 2,
+      "amount_paise": 24000,
+      "last_ts": "2026-07-04T20:14:00"
+    },
+    {
+      "src": "A010482",
+      "dst": "A019009",
+      "count": 2,
+      "amount_paise": 15000,
+      "last_ts": "2026-07-04T20:14:00"
+    },
+    {
+      "src": "A020001",
+      "dst": "A008812",
+      "count": 1,
+      "amount_paise": 120000,
+      "last_ts": "2026-07-04T16:40:00"
+    },
+    {
+      "src": "A020002",
+      "dst": "A004219",
+      "count": 2,
+      "amount_paise": 145000,
+      "last_ts": "2026-07-04T16:40:00"
+    },
+    {
+      "src": "A020003",
+      "dst": "A012041",
+      "count": 3,
+      "amount_paise": 170000,
+      "last_ts": "2026-07-04T16:40:00"
+    },
+    {
+      "src": "A020004",
+      "dst": "A003617",
+      "count": 1,
+      "amount_paise": 195000,
+      "last_ts": "2026-07-04T16:40:00"
+    },
+    {
+      "src": "A020005",
+      "dst": "A014988",
+      "count": 2,
+      "amount_paise": 220000,
+      "last_ts": "2026-07-04T16:40:00"
+    },
+    {
+      "src": "A020006",
+      "dst": "A007105",
+      "count": 3,
+      "amount_paise": 245000,
+      "last_ts": "2026-07-04T16:40:00"
+    },
+    {
+      "src": "A020007",
+      "dst": "A018412",
+      "count": 1,
+      "amount_paise": 270000,
+      "last_ts": "2026-07-04T16:40:00"
+    },
+    {
+      "src": "A020008",
+      "dst": "A007731",
+      "count": 2,
+      "amount_paise": 295000,
+      "last_ts": "2026-07-04T16:40:00"
+    },
+    {
+      "src": "A020009",
+      "dst": "A011847",
+      "count": 3,
+      "amount_paise": 320000,
+      "last_ts": "2026-07-04T16:40:00"
+    },
+    {
+      "src": "A020010",
+      "dst": "A019002",
+      "count": 1,
+      "amount_paise": 345000,
+      "last_ts": "2026-07-04T16:40:00"
+    },
+    {
+      "src": "A020011",
+      "dst": "A019003",
+      "count": 2,
+      "amount_paise": 370000,
+      "last_ts": "2026-07-04T16:40:00"
+    },
+    {
+      "src": "A020012",
+      "dst": "A019004",
+      "count": 3,
+      "amount_paise": 395000,
+      "last_ts": "2026-07-04T16:40:00"
+    },
+    {
+      "src": "A020013",
+      "dst": "A019005",
+      "count": 1,
+      "amount_paise": 420000,
+      "last_ts": "2026-07-04T16:40:00"
+    },
+    {
+      "src": "A020014",
+      "dst": "A019006",
+      "count": 2,
+      "amount_paise": 445000,
+      "last_ts": "2026-07-04T16:40:00"
+    },
+    {
+      "src": "A020015",
+      "dst": "A008812",
+      "count": 3,
+      "amount_paise": 470000,
+      "last_ts": "2026-07-04T16:40:00"
+    },
+    {
+      "src": "A020016",
+      "dst": "A004219",
+      "count": 1,
+      "amount_paise": 495000,
+      "last_ts": "2026-07-04T16:40:00"
+    },
+    {
+      "src": "A020017",
+      "dst": "A012041",
+      "count": 2,
+      "amount_paise": 520000,
+      "last_ts": "2026-07-04T16:40:00"
+    },
+    {
+      "src": "A020018",
+      "dst": "A003617",
+      "count": 3,
+      "amount_paise": 545000,
+      "last_ts": "2026-07-04T16:40:00"
+    },
+    {
+      "src": "A020019",
+      "dst": "A014988",
+      "count": 1,
+      "amount_paise": 570000,
+      "last_ts": "2026-07-04T16:40:00"
+    },
+    {
+      "src": "A020020",
+      "dst": "A007105",
+      "count": 2,
+      "amount_paise": 595000,
+      "last_ts": "2026-07-04T16:40:00"
+    },
+    {
+      "src": "A020021",
+      "dst": "A018412",
+      "count": 3,
+      "amount_paise": 620000,
+      "last_ts": "2026-07-04T16:40:00"
+    },
+    {
+      "src": "A020022",
+      "dst": "A007731",
+      "count": 1,
+      "amount_paise": 645000,
+      "last_ts": "2026-07-04T16:40:00"
+    },
+    {
+      "src": "A020023",
+      "dst": "A011847",
+      "count": 2,
+      "amount_paise": 670000,
+      "last_ts": "2026-07-04T16:40:00"
+    },
+    {
+      "src": "A020024",
+      "dst": "A019002",
+      "count": 3,
+      "amount_paise": 695000,
+      "last_ts": "2026-07-04T16:40:00"
+    },
+    {
+      "src": "A020025",
+      "dst": "A019003",
+      "count": 1,
+      "amount_paise": 720000,
+      "last_ts": "2026-07-04T16:40:00"
+    },
+    {
+      "src": "A020026",
+      "dst": "A019004",
+      "count": 2,
+      "amount_paise": 745000,
+      "last_ts": "2026-07-04T16:40:00"
+    },
+    {
+      "src": "A020027",
+      "dst": "A019005",
+      "count": 3,
+      "amount_paise": 770000,
+      "last_ts": "2026-07-04T16:40:00"
+    },
+    {
+      "src": "A020028",
+      "dst": "A019006",
+      "count": 1,
+      "amount_paise": 795000,
+      "last_ts": "2026-07-04T16:40:00"
+    },
+    {
+      "src": "A020029",
+      "dst": "A008812",
+      "count": 2,
+      "amount_paise": 820000,
+      "last_ts": "2026-07-04T16:40:00"
+    },
+    {
+      "src": "A020030",
+      "dst": "A004219",
+      "count": 3,
+      "amount_paise": 845000,
+      "last_ts": "2026-07-04T16:40:00"
+    },
+    {
+      "src": "A020031",
+      "dst": "A012041",
+      "count": 1,
+      "amount_paise": 870000,
+      "last_ts": "2026-07-04T16:40:00"
+    },
+    {
+      "src": "A020032",
+      "dst": "A003617",
+      "count": 2,
+      "amount_paise": 895000,
+      "last_ts": "2026-07-04T16:40:00"
+    },
+    {
+      "src": "A020033",
+      "dst": "A014988",
+      "count": 3,
+      "amount_paise": 920000,
+      "last_ts": "2026-07-04T16:40:00"
+    },
+    {
+      "src": "A020034",
+      "dst": "A007105",
+      "count": 1,
+      "amount_paise": 945000,
+      "last_ts": "2026-07-04T16:40:00"
+    },
+    {
+      "src": "A020035",
+      "dst": "A018412",
+      "count": 2,
+      "amount_paise": 970000,
+      "last_ts": "2026-07-04T16:40:00"
+    },
+    {
+      "src": "A020036",
+      "dst": "A007731",
+      "count": 3,
+      "amount_paise": 995000,
+      "last_ts": "2026-07-04T16:40:00"
+    },
+    {
+      "src": "A020037",
+      "dst": "A011847",
+      "count": 1,
+      "amount_paise": 1020000,
+      "last_ts": "2026-07-04T16:40:00"
+    },
+    {
+      "src": "A020038",
+      "dst": "A019002",
+      "count": 2,
+      "amount_paise": 1045000,
+      "last_ts": "2026-07-04T16:40:00"
+    },
+    {
+      "src": "A020039",
+      "dst": "A019003",
+      "count": 3,
+      "amount_paise": 1070000,
+      "last_ts": "2026-07-04T16:40:00"
+    },
+    {
+      "src": "A020040",
+      "dst": "A019004",
+      "count": 1,
+      "amount_paise": 1095000,
+      "last_ts": "2026-07-04T16:40:00"
+    },
+    {
+      "src": "A020041",
+      "dst": "A019005",
+      "count": 2,
+      "amount_paise": 1120000,
+      "last_ts": "2026-07-04T16:40:00"
+    },
+    {
+      "src": "A020042",
+      "dst": "A019006",
+      "count": 3,
+      "amount_paise": 1145000,
+      "last_ts": "2026-07-04T16:40:00"
+    },
+    {
+      "src": "A015520",
+      "dst": "A020043",
+      "count": 1,
+      "amount_paise": 240000,
+      "last_ts": "2026-07-04T21:10:00"
+    },
+    {
+      "src": "A009114",
+      "dst": "A020044",
+      "count": 2,
+      "amount_paise": 270000,
+      "last_ts": "2026-07-04T21:10:00"
+    },
+    {
+      "src": "A016738",
+      "dst": "A020045",
+      "count": 3,
+      "amount_paise": 300000,
+      "last_ts": "2026-07-04T21:10:00"
+    },
+    {
+      "src": "A005813",
+      "dst": "A020046",
+      "count": 4,
+      "amount_paise": 330000,
+      "last_ts": "2026-07-04T21:10:00"
+    },
+    {
+      "src": "A018205",
+      "dst": "A020047",
+      "count": 1,
+      "amount_paise": 360000,
+      "last_ts": "2026-07-04T21:10:00"
+    },
+    {
+      "src": "A012490",
+      "dst": "A020048",
+      "count": 2,
+      "amount_paise": 390000,
+      "last_ts": "2026-07-04T21:10:00"
+    },
+    {
+      "src": "A009412",
+      "dst": "A020049",
+      "count": 3,
+      "amount_paise": 420000,
+      "last_ts": "2026-07-04T21:10:00"
+    },
+    {
+      "src": "A019007",
+      "dst": "A020050",
+      "count": 4,
+      "amount_paise": 450000,
+      "last_ts": "2026-07-04T21:10:00"
+    },
+    {
+      "src": "A019008",
+      "dst": "A020051",
+      "count": 1,
+      "amount_paise": 480000,
+      "last_ts": "2026-07-04T21:10:00"
+    },
+    {
+      "src": "A019009",
+      "dst": "A020052",
+      "count": 2,
+      "amount_paise": 510000,
+      "last_ts": "2026-07-04T21:10:00"
+    },
+    {
+      "src": "A015520",
+      "dst": "A020053",
+      "count": 3,
+      "amount_paise": 540000,
+      "last_ts": "2026-07-04T21:10:00"
+    },
+    {
+      "src": "A009114",
+      "dst": "A020054",
+      "count": 4,
+      "amount_paise": 570000,
+      "last_ts": "2026-07-04T21:10:00"
+    },
+    {
+      "src": "A016738",
+      "dst": "A020055",
+      "count": 1,
+      "amount_paise": 600000,
+      "last_ts": "2026-07-04T21:10:00"
+    },
+    {
+      "src": "A005813",
+      "dst": "A020056",
+      "count": 2,
+      "amount_paise": 630000,
+      "last_ts": "2026-07-04T21:10:00"
+    },
+    {
+      "src": "A018205",
+      "dst": "A020057",
+      "count": 3,
+      "amount_paise": 660000,
+      "last_ts": "2026-07-04T21:10:00"
+    },
+    {
+      "src": "A012490",
+      "dst": "A020058",
+      "count": 4,
+      "amount_paise": 690000,
+      "last_ts": "2026-07-04T21:10:00"
+    },
+    {
+      "src": "A009412",
+      "dst": "A020059",
+      "count": 1,
+      "amount_paise": 720000,
+      "last_ts": "2026-07-04T21:10:00"
+    },
+    {
+      "src": "A019007",
+      "dst": "A020060",
+      "count": 2,
+      "amount_paise": 750000,
+      "last_ts": "2026-07-04T21:10:00"
+    },
+    {
+      "src": "A019008",
+      "dst": "A020061",
+      "count": 3,
+      "amount_paise": 780000,
+      "last_ts": "2026-07-04T21:10:00"
+    },
+    {
+      "src": "A019009",
+      "dst": "A020062",
+      "count": 4,
+      "amount_paise": 810000,
+      "last_ts": "2026-07-04T21:10:00"
+    },
+    {
+      "src": "A015520",
+      "dst": "A020063",
+      "count": 1,
+      "amount_paise": 840000,
+      "last_ts": "2026-07-04T21:10:00"
+    },
+    {
+      "src": "A009114",
+      "dst": "A020064",
+      "count": 2,
+      "amount_paise": 870000,
+      "last_ts": "2026-07-04T21:10:00"
+    },
+    {
+      "src": "A016738",
+      "dst": "A020065",
+      "count": 3,
+      "amount_paise": 900000,
+      "last_ts": "2026-07-04T21:10:00"
+    },
+    {
+      "src": "A005813",
+      "dst": "A020066",
+      "count": 4,
+      "amount_paise": 930000,
+      "last_ts": "2026-07-04T21:10:00"
+    },
+    {
+      "src": "A018205",
+      "dst": "A020067",
+      "count": 1,
+      "amount_paise": 960000,
+      "last_ts": "2026-07-04T21:10:00"
+    },
+    {
+      "src": "A012490",
+      "dst": "A020068",
+      "count": 2,
+      "amount_paise": 990000,
+      "last_ts": "2026-07-04T21:10:00"
+    },
+    {
+      "src": "A009412",
+      "dst": "A020069",
+      "count": 3,
+      "amount_paise": 1020000,
+      "last_ts": "2026-07-04T21:10:00"
+    },
+    {
+      "src": "A019007",
+      "dst": "A020070",
+      "count": 4,
+      "amount_paise": 1050000,
+      "last_ts": "2026-07-04T21:10:00"
+    },
+    {
+      "src": "A019008",
+      "dst": "A020071",
+      "count": 1,
+      "amount_paise": 1080000,
+      "last_ts": "2026-07-04T21:10:00"
+    },
+    {
+      "src": "A019009",
+      "dst": "A020072",
+      "count": 2,
+      "amount_paise": 1110000,
+      "last_ts": "2026-07-04T21:10:00"
+    },
+    {
+      "src": "A015520",
+      "dst": "A020073",
+      "count": 3,
+      "amount_paise": 1140000,
+      "last_ts": "2026-07-04T21:10:00"
+    },
+    {
+      "src": "A009114",
+      "dst": "A020074",
+      "count": 4,
+      "amount_paise": 1170000,
+      "last_ts": "2026-07-04T21:10:00"
+    },
+    {
+      "src": "A016738",
+      "dst": "A020075",
+      "count": 1,
+      "amount_paise": 1200000,
+      "last_ts": "2026-07-04T21:10:00"
+    },
+    {
+      "src": "A005813",
+      "dst": "A020076",
+      "count": 2,
+      "amount_paise": 1230000,
+      "last_ts": "2026-07-04T21:10:00"
+    },
+    {
+      "src": "A018205",
+      "dst": "A020077",
+      "count": 3,
+      "amount_paise": 1260000,
+      "last_ts": "2026-07-04T21:10:00"
+    },
+    {
+      "src": "A012490",
+      "dst": "A020078",
+      "count": 4,
+      "amount_paise": 1290000,
+      "last_ts": "2026-07-04T21:10:00"
+    },
+    {
+      "src": "A009412",
+      "dst": "A020079",
+      "count": 1,
+      "amount_paise": 1320000,
+      "last_ts": "2026-07-04T21:10:00"
+    },
+    {
+      "src": "A019007",
+      "dst": "A020080",
+      "count": 2,
+      "amount_paise": 1350000,
+      "last_ts": "2026-07-04T21:10:00"
+    },
+    {
+      "src": "A019008",
+      "dst": "A020081",
+      "count": 3,
+      "amount_paise": 1380000,
+      "last_ts": "2026-07-04T21:10:00"
+    },
+    {
+      "src": "A019009",
+      "dst": "A020082",
+      "count": 4,
+      "amount_paise": 1410000,
+      "last_ts": "2026-07-04T21:10:00"
+    },
+    {
+      "src": "A015520",
+      "dst": "CASH_F",
+      "count": 3,
+      "amount_paise": 3600000,
+      "last_ts": "2026-07-04T20:35:00"
+    },
+    {
+      "src": "A009114",
+      "dst": "CASH_B",
+      "count": 2,
+      "amount_paise": 2100000,
+      "last_ts": "2026-07-04T20:42:00"
+    },
+    {
+      "src": "A016738",
+      "dst": "CASH_B",
+      "count": 1,
+      "amount_paise": 900000,
+      "last_ts": "2026-07-04T21:05:00"
+    },
+    {
+      "src": "A009412",
+      "dst": "CASH_G",
+      "count": 2,
+      "amount_paise": 1750000,
+      "last_ts": "2026-07-04T21:18:00"
+    },
+    {
+      "src": "A007731",
+      "dst": "A015520",
+      "count": 1,
+      "amount_paise": 7500000,
+      "last_ts": "2026-07-04T19:32:00"
+    },
+    {
+      "src": "A005813",
+      "dst": "A015520",
+      "count": 1,
+      "amount_paise": 2500000,
+      "last_ts": "2026-07-04T14:15:00"
+    },
+    {
+      "src": "A018205",
+      "dst": "A009114",
+      "count": 1,
+      "amount_paise": 410000,
+      "last_ts": "2026-07-04T20:50:00"
+    }
+  ]
+}

@@ -1,4 +1,13 @@
-import type { AlertsResponse, HealthResponse, LoginRequest, LoginResponse, ModelName } from "./types";
+import type {
+  AccountDetailResponse,
+  AccountGraphResponse,
+  AlertsResponse,
+  AuditEntry,
+  HealthResponse,
+  LoginRequest,
+  LoginResponse,
+  ModelName,
+} from "./types";
 
 const API_URL = import.meta.env.VITE_API_URL ?? "http://localhost:8000";
 
@@ -96,4 +105,31 @@ export function fetchAlerts(day: number, model: ModelName, at?: string): Promise
     params.set("at", at);
   }
   return api<AlertsResponse>(`/alerts?${params.toString()}`);
+}
+
+export function fetchAccountDetail(accountId: string, at?: string): Promise<AccountDetailResponse> {
+  const params = new URLSearchParams();
+  if (at) {
+    params.set("at", at);
+  }
+  const qs = params.toString();
+  return api<AccountDetailResponse>(`/accounts/${encodeURIComponent(accountId)}${qs ? `?${qs}` : ""}`);
+}
+
+export function fetchAccountGraph(
+  accountId: string,
+  hops = 2,
+  at?: string,
+): Promise<AccountGraphResponse> {
+  const params = new URLSearchParams({ hops: String(hops) });
+  if (at) {
+    params.set("at", at);
+  }
+  return api<AccountGraphResponse>(
+    `/accounts/${encodeURIComponent(accountId)}/graph?${params.toString()}`,
+  );
+}
+
+export function fetchCaseAudit(accountId: string): Promise<AuditEntry[]> {
+  return api<AuditEntry[]>(`/cases/${encodeURIComponent(accountId)}/audit`);
 }

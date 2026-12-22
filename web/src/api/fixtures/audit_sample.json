@@ -1,0 +1,44 @@
+{
+  "A010482": [
+    {
+      "user": "system",
+      "action": "ALERT_CREATED",
+      "ts": "2026-07-04T20:00:00",
+      "detail": { "to_status": "NEW", "note": "Entered top-50 daily queue at rank 1 (score 0.97)" }
+    },
+    {
+      "user": "priya",
+      "action": "VIEWED",
+      "ts": "2026-07-04T20:42:00",
+      "detail": { "note": "Opened 2-hop graph and SHAP explanation" }
+    }
+  ],
+  "A015520": [
+    {
+      "user": "system",
+      "action": "ALERT_CREATED",
+      "ts": "2026-07-04T15:00:00",
+      "detail": { "to_status": "NEW", "note": "Entered top-50 daily queue at rank 3 (score 0.94)" }
+    },
+    {
+      "user": "priya",
+      "action": "FREEZE",
+      "ts": "2026-07-04T16:22:00",
+      "detail": { "from_status": "NEW", "to_status": "FROZEN", "note": "Confirmed L2 mule receiving from A010482; ₹82,000 frozen." }
+    }
+  ],
+  "A005290": [
+    {
+      "user": "system",
+      "action": "ALERT_CREATED",
+      "ts": "2026-07-04T18:00:00",
+      "detail": { "to_status": "NEW", "note": "Entered top-50 daily queue at rank 7 (score 0.90)" }
+    },
+    {
+      "user": "priya",
+      "action": "FALSE_ALARM",
+      "ts": "2026-07-04T19:10:00",
+      "detail": { "from_status": "NEW", "to_status": "FALSE", "note": "Verified residential society festival collection pool; all senders from local PIN." }
+    }
+  ]
+}
