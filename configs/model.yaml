@@ -1,0 +1,10 @@
+# Settings of the MuleGraph model. All are first guesses from #104.
+# If you change one, log it in MLflow or in docs/report-notes/.
+
+graphsage:
+  hidden: 64           # width of the first layer, half for money in and half for money out
+  embedding: 32        # numbers per account that go on to XGBoost
+  learning_rate: 0.001
+  max_epochs: 100
+  patience: 10         # stop after this many epochs without a better validation PR-AUC
+  seed: 42
