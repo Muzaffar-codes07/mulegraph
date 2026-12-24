@@ -1,0 +1,12 @@
+level: 3
+seed: 42
+days: 45
+n_accounts: 20000
+n_banks: 8
+start: "2026-06-01"
+toy_days: 14
+toy_accounts: 200
+toy_banks: 4
+daily_txns_per_account: 1.5
+p2m_share: 0.40
+cashout_share: 0.05
