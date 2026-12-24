@@ -1,29 +1,108 @@
-import { useEffect, useState } from "react";
+import type { ReactElement } from "react";
+import { Navigate, Route, Routes, useLocation } from "react-router-dom";
+import { Alert, Card, Title } from "@mantine/core";
+import { IconLock } from "@tabler/icons-react";
 
-const API_URL = import.meta.env.VITE_API_URL ?? "http://localhost:8000";
+import { AuthProvider, useAuth } from "./auth/AuthContext";
+import { AppLayout } from "./components/AppLayout";
+import { LoginPage } from "./pages/Login";
+import { PlaceholderPage } from "./pages/PlaceholderPage";
 
-type ApiStatus = "checking" | "up" | "down";
+function RequireAuth({ children }: { children: ReactElement }) {
+  const { isAuthenticated } = useAuth();
+  const location = useLocation();
 
-const MESSAGES: Record<ApiStatus, string> = {
-  checking: "Checking the API…",
-  up: "The API is running.",
-  down: "The API is not reachable.",
-};
+  if (!isAuthenticated) {
+    return <Navigate to="/login" state={{ from: location.pathname }} replace />;
+  }
+  return children;
+}
 
-// A placeholder that proves web and API can talk. The login and alerts pages replace it.
+function RequireAdmin({ children }: { children: ReactElement }) {
+  const { user } = useAuth();
+  if (user?.role !== "admin") {
+    return (
+      <Card withBorder radius="md" p="lg" maw={560}>
+        <Title order={4} mb="sm">
+          Admin Access Required
+        </Title>
+        <Alert icon={<IconLock size={16} />} color="red" variant="light" role="alert">
+          Only administrators can open Settings.
+        </Alert>
+      </Card>
+    );
+  }
+  return children;
+}
+
 export function App() {
-  const [status, setStatus] = useState<ApiStatus>("checking");
-
-  useEffect(() => {
-    fetch(`${API_URL}/health`)
-      .then((response) => setStatus(response.ok ? "up" : "down"))
-      .catch(() => setStatus("down"));
-  }, []);
-
   return (
-    <main>
-      <h1>MuleGraph</h1>
-      <p role="status">{MESSAGES[status]}</p>
-    </main>
+    <AuthProvider>
+      <Routes>
+        <Route path="/login" element={<LoginPage />} />
+        <Route
+          element={
+            <RequireAuth>
+              <AppLayout />
+            </RequireAuth>
+          }
+        >
+          <Route index element={<Navigate to="/alerts" replace />} />
+          <Route
+            path="/alerts"
+            element={
+              <PlaceholderPage
+                title="Alerts"
+                description="Daily top-50 alert queue for investigators."
+                ticket="#109"
+              />
+            }
+          />
+          <Route
+            path="/complaints"
+            element={
+              <PlaceholderPage
+                title="Complaints"
+                description="Victim scam complaints ready to trace forward through the payment network."
+                ticket="#66"
+              />
+            }
+          />
+          <Route
+            path="/replay"
+            element={
+              <PlaceholderPage
+                title="Replay"
+                description="Live playback of a simulated test day with queue updates and reveal."
+                ticket="#43"
+              />
+            }
+          />
+          <Route
+            path="/results"
+            element={
+              <PlaceholderPage
+                title="Results"
+                description="MuleGraph vs baselines across difficulty levels and experiment metrics."
+                ticket="#72"
+              />
+            }
+          />
+          <Route
+            path="/settings"
+            element={
+              <RequireAdmin>
+                <PlaceholderPage
+                  title="Settings"
+                  description="Switch active dataset level and reset case data."
+                  ticket="#61"
+                />
+              </RequireAdmin>
+            }
+          />
+        </Route>
+        <Route path="*" element={<Navigate to="/alerts" replace />} />
+      </Routes>
+    </AuthProvider>
   );
 }
