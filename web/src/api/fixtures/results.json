@@ -1,0 +1,33 @@
+{
+  "e1": {
+    "exp": "e1",
+    "level": 3,
+    "run_id": "mock-e1",
+    "rows": [
+      { "model": "mulegraph", "pr_auc": 0.76, "caught_24h": 0.7, "caught_end": 0.85, "delay_median_h": 5 },
+      { "model": "per_account", "pr_auc": 0.58, "caught_24h": 0.47, "caught_end": 0.66, "delay_median_h": 11 },
+      { "model": "rules", "pr_auc": 0.34, "caught_24h": 0.29, "caught_end": 0.43, "delay_median_h": 19 }
+    ]
+  },
+  "e2": {
+    "exp": "e2",
+    "run_id": "mock-e2",
+    "rows": [
+      { "level": 1, "model": "mulegraph", "pr_auc": 0.88, "caught_24h": 0.84, "caught_end": 0.93, "delay_median_h": 3 },
+      { "level": 1, "model": "per_account", "pr_auc": 0.9, "caught_24h": 0.86, "caught_end": 0.94, "delay_median_h": 2 },
+      { "level": 1, "model": "rules", "pr_auc": 0.84, "caught_24h": 0.8, "caught_end": 0.88, "delay_median_h": 3 },
+      { "level": 2, "model": "mulegraph", "pr_auc": 0.83, "caught_24h": 0.79, "caught_end": 0.9, "delay_median_h": 4 },
+      { "level": 2, "model": "per_account", "pr_auc": 0.74, "caught_24h": 0.66, "caught_end": 0.8, "delay_median_h": 6 },
+      { "level": 2, "model": "rules", "pr_auc": 0.57, "caught_24h": 0.48, "caught_end": 0.62, "delay_median_h": 11 },
+      { "level": 3, "model": "mulegraph", "pr_auc": 0.76, "caught_24h": 0.7, "caught_end": 0.85, "delay_median_h": 5 },
+      { "level": 3, "model": "per_account", "pr_auc": 0.58, "caught_24h": 0.47, "caught_end": 0.66, "delay_median_h": 11 },
+      { "level": 3, "model": "rules", "pr_auc": 0.34, "caught_24h": 0.29, "caught_end": 0.43, "delay_median_h": 19 },
+      { "level": 4, "model": "mulegraph", "pr_auc": 0.66, "caught_24h": 0.57, "caught_end": 0.74, "delay_median_h": 9 },
+      { "level": 4, "model": "per_account", "pr_auc": 0.43, "caught_24h": 0.33, "caught_end": 0.5, "delay_median_h": 17 },
+      { "level": 4, "model": "rules", "pr_auc": 0.19, "caught_24h": 0.15, "caught_end": 0.24, "delay_median_h": 28 },
+      { "level": 5, "model": "mulegraph", "pr_auc": 0.52, "caught_24h": 0.42, "caught_end": 0.61, "delay_median_h": 14 },
+      { "level": 5, "model": "per_account", "pr_auc": 0.31, "caught_24h": 0.21, "caught_end": 0.35, "delay_median_h": 27 },
+      { "level": 5, "model": "rules", "pr_auc": 0.11, "caught_24h": 0.08, "caught_end": 0.14, "delay_median_h": 41 }
+    ]
+  }
+}

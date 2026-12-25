@@ -1,0 +1,6 @@
+[
+  { "user": "priya", "action": "note", "ts": "2026-07-04T17:45:00", "detail": { "note": "Five new senders this afternoon. Watching." } },
+  { "user": "priya", "action": "false_alarm", "ts": "2026-07-04T18:20:00", "detail": { "note": "Looks like a class collection." } },
+  { "user": "admin", "action": "reopen", "ts": "2026-07-04T23:20:00", "detail": {} },
+  { "user": "priya", "action": "note", "ts": "2026-07-04T23:32:00", "detail": { "note": "Complaint C0221 received. Tracing the money." } }
+]

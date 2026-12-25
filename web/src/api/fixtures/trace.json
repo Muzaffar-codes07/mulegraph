@@ -1,0 +1,35 @@
+{
+  "trace_id": "TRC-C0221-FIFO",
+  "as_of": "2026-07-04T23:10:00",
+  "stolen_paise": 19500000,
+  "lost_to_cashout_paise": 7500000,
+  "untraced_paise": 1200000,
+  "nodes": [
+    { "id": "A008812", "label": "A008812 (Bank D)", "hop": 0 },
+    { "id": "A010482", "label": "A010482 (Bank C)", "hop": 1 },
+    { "id": "A015520", "label": "A015520 (Bank F)", "hop": 2 },
+    { "id": "A009114", "label": "A009114 (Bank B)", "hop": 2 },
+    { "id": "CASH_C", "label": "ATM cash-out (Bank C)", "hop": 2 },
+    { "id": "A016738", "label": "A016738 (Bank B)", "hop": 3 },
+    { "id": "A019002", "label": "Shop A019002 (Bank A)", "hop": 3 },
+    { "id": "A012207", "label": "A012207 (Bank H)", "hop": 4 },
+    { "id": "CASH_B", "label": "ATM cash-out (Bank B)", "hop": 4 }
+  ],
+  "links": [
+    { "source": "A008812", "target": "A010482", "amount_paise": 19500000 },
+    { "source": "A010482", "target": "A015520", "amount_paise": 7800000 },
+    { "source": "A010482", "target": "A009114", "amount_paise": 7000000 },
+    { "source": "A010482", "target": "CASH_C", "amount_paise": 2000000 },
+    { "source": "A009114", "target": "A019002", "amount_paise": 5000000 },
+    { "source": "A015520", "target": "A016738", "amount_paise": 5000000 },
+    { "source": "A016738", "target": "A012207", "amount_paise": 3000000 },
+    { "source": "A016738", "target": "CASH_B", "amount_paise": 500000 }
+  ],
+  "freeze_list": [
+    { "account_id": "A015520", "bank": "F", "tainted_held_paise": 2800000, "recoverable_paise": 2800000 },
+    { "account_id": "A010482", "bank": "C", "tainted_held_paise": 2700000, "recoverable_paise": 2700000 },
+    { "account_id": "A009114", "bank": "B", "tainted_held_paise": 2000000, "recoverable_paise": 2000000 },
+    { "account_id": "A012207", "bank": "H", "tainted_held_paise": 1800000, "recoverable_paise": 1800000 },
+    { "account_id": "A016738", "bank": "B", "tainted_held_paise": 1500000, "recoverable_paise": 1500000 }
+  ]
+}
