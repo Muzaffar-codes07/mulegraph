@@ -68,25 +68,27 @@ def test_the_network_and_xgboost_learn_from_different_times(world, monkeypatch):
     seen = {}
 
     def fit_graphsage(train, val, settings):
-        seen["network"] = train
+        seen["network"], seen["network_val"] = train, val
         return real_graphsage(train, val, settings)
 
     def fit_xgboost(x, y, val_x, val_y):
-        seen["xgboost"] = (x, y)
+        seen["xgboost"], seen["xgboost_val"] = (x, y), (val_x, val_y)
         return real_xgboost(x, y, val_x, val_y)
 
     real_graphsage, real_xgboost = hybrid.fit_graphsage, hybrid.fit_xgboost
     monkeypatch.setattr(hybrid, "fit_graphsage", fit_graphsage)
     monkeypatch.setattr(hybrid, "fit_xgboost", fit_xgboost)
-    MuleGraphScorer(QUICK).fit(world.train[::-1], world.val)  # in any order
+    scorer = MuleGraphScorer(QUICK)
+    scorer.fit(world.train[::-1], world.val)  # in any order
 
     # 24 checkpoints, 6 hours apart. The first 60% of the time ends during the 14th.
     assert [cp.ts for cp in seen["network"]] == [cp.ts for cp in world.train[:14]]
-    x, y = seen["xgboost"]
-    later = world.train[14:]
-    pd.testing.assert_series_equal(y, pd.concat([cp.labels for cp in later]))
-    features = pd.concat([cp.features.loc[cp.labels.index] for cp in later])
-    pd.testing.assert_frame_equal(x[list(FEATURE_COLUMNS)], features)
+    assert [cp.ts for cp in seen["network_val"]] == [cp.ts for cp in world.val]
+    for part, checkpoints in [("xgboost", world.train[14:]), ("xgboost_val", world.val)]:
+        x, y = seen[part]
+        rows = pd.concat([scorer.inputs(cp).loc[cp.labels.index] for cp in checkpoints])
+        pd.testing.assert_frame_equal(x, rows)
+        pd.testing.assert_series_equal(y, pd.concat([cp.labels for cp in checkpoints]))
 
 
 def test_xgboost_sees_the_features_and_the_32_graph_numbers(world, quick):

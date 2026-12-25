@@ -25,6 +25,14 @@ def test_empty_features_are_allowed():
     assert score[:30].max() < score[30:].min()
 
 
+def test_the_validation_data_is_only_measured():
+    # With the labels turned around, the measured PR-AUC falls and the model stays the same.
+    right, wrong = fit_xgboost(X, Y, X, Y), fit_xgboost(X, Y, X, 1 - Y)
+    last = [m.evals_result()["validation_0"]["aucpr"][-1] for m in (right, wrong)]
+    assert last[0] > last[1]
+    assert (right.predict_proba(X) == wrong.predict_proba(X)).all()
+
+
 def test_training_data_without_a_mule_is_an_error():
     with pytest.raises(ValueError, match="no mule"):
         fit_xgboost(X, Y * 0, X, Y)

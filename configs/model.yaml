@@ -12,7 +12,7 @@ graphsage:
 # The first part of the training time trains the graph network, the rest trains XGBoost.
 graph_share: 0.6
 
-# Used by both MuleGraph and the per-account baseline, so that only the graph differs.
+# Used by both MuleGraph and the per-account baseline. A change here changes both.
 xgboost:
   n_estimators: 400
   max_depth: 6

@@ -1,7 +1,7 @@
 """XGBoost as MuleGraph and the per-account baseline both use it.
 
-They share this code and its settings, so any gap between their results comes from the graph.
-It doesn't need PyTorch.
+They share this code and its settings, but not always the training rows: MuleGraph's XGBoost
+sees only the later part of the training time. It doesn't need PyTorch.
 """
 
 from pathlib import Path
