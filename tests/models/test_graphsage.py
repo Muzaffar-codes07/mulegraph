@@ -119,11 +119,13 @@ def test_accounts_without_a_label_are_not_counted_as_clean():
     assert score[0] > score[1]
 
 
-def test_a_checkpoint_with_no_labelled_account_does_no_harm():
+def test_a_checkpoint_with_no_labelled_account_changes_nothing():
     x = [[5.0, 1.0], [0.0, 1.0]]
     good, empty = checkpoint(x, {"a": 1, "b": 0}), checkpoint(x, {})
-    model, _ = fit_graphsage([empty, good], [empty, good], QUICK)
-    assert np.isfinite(embeddings(model, good.graph).to_numpy()).all()
+    model, _ = fit_graphsage([good], [good], QUICK)
+    with_empty, _ = fit_graphsage([empty, good, empty], [empty, good], QUICK)
+    found = [embeddings(m, good.graph) for m in (model, with_empty)]
+    pd.testing.assert_frame_equal(*found, check_exact=True)
 
 
 def test_training_stops_when_validation_stops_improving():

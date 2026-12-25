@@ -147,7 +147,8 @@ def _with_labels(checkpoints: list[Checkpoint], part: str) -> list[tuple[Data, T
             raise ValueError(f"the {part} checkpoint {cp.ts} needs a graph and labels")
         labels = cp.labels.reindex(cp.graph.account_ids).to_numpy(dtype="float32")
         rows = np.flatnonzero(~np.isnan(labels))
-        found.append((cp.graph, torch.from_numpy(rows), torch.from_numpy(labels[rows])))
+        if len(rows):  # an empty one would still move the network a little
+            found.append((cp.graph, torch.from_numpy(rows), torch.from_numpy(labels[rows])))
     if not any(y.any() for _, _, y in found):
         raise ValueError(f"the {part} checkpoints have no mule in them")
     return found
