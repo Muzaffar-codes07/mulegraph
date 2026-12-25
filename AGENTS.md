@@ -29,7 +29,7 @@ The repo is private, so read issues with the [GitHub CLI](https://cli.github.com
 - Branch from `main`, with the branch name given in the issue. Never branch from someone else's branch.
 - Write `Closes #<number>` in the pull request description. Merging then closes the issue and unblocks whoever waits for it.
 - If it grows past about 500 changed lines, not counting lock files and mock data, stop and split the issue.
-- The reviewer named in the issue approves, CI is green, then the owner merges with squash. Have at most one pull request waiting for review.
+- The reviewer named in the issue approves, CI is green, then the owner merges with squash. Have at most one pull request waiting with each reviewer.
 - The closed pull requests #1–#6, #101 and #102 are a first attempt. Don't merge them or build on them.
 
 ## If the issue is blocked
