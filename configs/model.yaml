@@ -8,3 +8,13 @@ graphsage:
   max_epochs: 100
   patience: 10         # stop after this many epochs without a better validation PR-AUC
   seed: 42
+
+# The first part of the training time trains the graph network, the rest trains XGBoost.
+graph_share: 0.6
+
+# Used by both MuleGraph and the per-account baseline, so that only the graph differs.
+xgboost:
+  n_estimators: 400
+  max_depth: 6
+  learning_rate: 0.05
+  eval_metric: aucpr
