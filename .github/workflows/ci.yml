@@ -46,6 +46,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: cp .env.example .env
+      # The API will refuse to start with the placeholder secret (#33).
+      - run: sed -i "s/^JWT_SECRET=.*/JWT_SECRET=$(openssl rand -hex 32)/" .env
       - run: docker compose build
       - run: docker compose up --detach --wait
       - run: curl --fail http://localhost:8000/health
