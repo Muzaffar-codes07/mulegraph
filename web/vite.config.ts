@@ -5,5 +5,9 @@ export default defineConfig({
   envDir: "..", // the shared .env sits at the repo root
   plugins: [react()],
   server: { port: 5173, strictPort: true },
-  test: { environment: "jsdom" },
+  test: {
+    environment: "jsdom",
+    setupFiles: ["./src/test/setup.ts"],
+    env: { VITE_USE_MOCKS: "true" },
+  },
 });
