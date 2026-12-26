@@ -77,6 +77,67 @@ def test_fifo_on_toy_case():
     assert total(result) == 50_000 * 100
 
 
+def test_proportional_on_toy_case():
+    """In paise, because the shares are not whole rupees."""
+    result = run(CASE, "13:00", rule="proportional")
+    edges = [(e.src, e.dst, e.amount, e.tainted, e.hop) for e in result.edges.itertuples()]
+    assert edges == [
+        ("M1", "M2", 3_000_000, 2_941_176, 1),  # 5,000,000 of M1's 5,100,000 is stolen
+        ("M1", "M3", 2_000_000, 1_960_784, 1),  # 2,058,824 of 2,100,000
+        ("M2", "CASH_A", 1_000_000, 840_336, 2),  # 2,941,176 of 3,500,000, with the friend's money
+        ("M2", "M4", 2_200_000, 1_848_739, 2),  # 2,100,840 of 2,500,000
+        ("M3", "SHOP", 400_000, 382_592, 2),  # 1,960,784 of 2,050,000
+        ("M4", "CASH_A", 1_500_000, 1_254_800, 3),  # 1,848,739 of 2,210,000
+    ]
+    freeze = result.freeze_list
+    assert dict(zip(freeze["account_id"], freeze["tainted_held"], strict=True)) == {
+        "M3": 1_578_192,
+        "M4": 593_939,
+        "M2": 252_101,
+        "M1": 98_040,
+    }
+    assert result.lost_to_cashout == 840_336 + 382_592 + 1_254_800
+    assert total(result) == 50_000 * 100
+
+
+def test_proportional_uses_the_balance_at_each_payment():
+    payments = pay(
+        ("10:00", "VICTIM", "M1", 3_000),  # M1 has 1,000 of its own: 3 in 4 rupees are stolen
+        ("10:10", "M1", "M2", 2_000),
+        ("10:20", "FRIEND", "M1", 1_000),  # now 1,500 of 3,000
+        ("10:30", "M1", "M3", 1_000),
+    )
+    result = run(payments, "11:00", rule="proportional")
+    assert (result.edges["tainted"] / 100).tolist() == [1_500, 500]
+    assert held(result) == {"M2": 1_500, "M1": 1_000, "M3": 500}
+
+
+def test_proportional_stops_following_only_the_part_that_waited_too_long():
+    start = pd.Timestamp("2026-07-04 10:00")
+    day = pd.Timedelta(days=1)
+    payments = pay(
+        (start, "VICTIM", "M2", 1_000),
+        (start + day, "M2", "FRIEND", 500),
+        (start + 6 * day, "FRIEND", "M2", 1_900),  # 100 of it is stolen: 500 of the 9,500 it has
+        (start + 8 * day, "M2", "M3", 1_200),  # half of M2's 2,400
+    )
+    result = run(payments, start + 9 * day, rule="proportional")
+    assert result.untraced == 250_00  # half of the 500 that never left M2
+    assert result.edges["tainted"].tolist() == [500_00, 100_00, 50_00]
+    assert held(result) == {"FRIEND": 400, "M2": 300, "M3": 50}
+
+
+def test_proportional_handles_money_going_back_and_forth():
+    times = pd.date_range(at("10:01"), periods=400, freq="min")
+    trips = [
+        (time, *ends, 700)
+        for time, ends in zip(times, [("M2", "M4"), ("M4", "M2")] * 200, strict=True)
+    ]
+    result = run(pay(("10:00", "VICTIM", "M2", 1_000), *trips), "23:00", rule="proportional")
+    assert total(result) == 1_000_00
+    assert list(held(result)) == ["M2", "M4"]
+
+
 def test_freeze_list_amounts():
     freeze = run(CASE, "13:00").freeze_list
     rows = [tuple(row) for row in freeze.itertuples(index=False)]
@@ -88,11 +149,12 @@ def test_freeze_list_amounts():
     ]
 
 
+@pytest.mark.parametrize("rule", ["fifo", "proportional"])
 @pytest.mark.parametrize("reported", ["10:20", "11:15", "11:59"])
-def test_trace_respects_as_of(reported):
+def test_trace_respects_as_of(reported, rule):
     """Later payments change nothing, not even when they are in the table."""
-    result = run(CASE, reported)
-    known = run(CASE[CASE["ts"] <= at(reported)], reported)
+    result = run(CASE, reported, rule=rule)
+    known = run(CASE[CASE["ts"] <= at(reported)], reported, rule=rule)
     assert (result.edges["ts"] <= at(reported)).all()
     pd.testing.assert_frame_equal(result.edges, known.edges)
     pd.testing.assert_frame_equal(result.freeze_list, known.freeze_list)
@@ -171,6 +233,7 @@ def test_a_payment_that_does_not_exist_is_rejected():
         trace(complaint, CASE, pd.Series(dtype="int64"))
 
 
+@pytest.mark.parametrize("rule", ["fifo", "proportional"])
 @pytest.mark.parametrize(
     ("payments", "account"),
     [
@@ -187,21 +250,22 @@ def test_a_payment_that_does_not_exist_is_rejected():
         ),
     ],
 )
-def test_balances_that_do_not_fit_the_payments_are_rejected(payments, account):
+def test_balances_that_do_not_fit_the_payments_are_rejected(payments, account, rule):
     complaint = Complaint("M2", at("10:00"), 100_00, at("13:00"))
     balances = pd.Series(0, index=["VICTIM", "M2", "M4", "FRIEND", "CASH_A"])
     with pytest.raises(ValueError, match=account):
-        trace(complaint, payments, balances)
+        trace(complaint, payments, balances, rule=rule)
 
 
-def test_only_fifo_works_for_now():
-    with pytest.raises(ValueError, match="proportional"):
-        run(CASE, "13:00", rule="proportional")
+def test_an_unknown_rule_is_rejected():
+    with pytest.raises(ValueError, match="lifo"):
+        run(CASE, "13:00", rule="lifo")
 
 
 # Who pays (only the first five accounts), who receives, and what percentage of the balance.
-@given(st.lists(st.tuples(st.integers(0, 4), st.integers(0, 6), st.integers(1, 100))))
-def test_stolen_money_always_adds_up(moves):
+@pytest.mark.parametrize("rule", ["fifo", "proportional"])
+@given(moves=st.lists(st.tuples(st.integers(0, 4), st.integers(0, 6), st.integers(1, 100))))
+def test_stolen_money_always_adds_up(moves, rule):
     """Stolen = held + cashed out + untraced, for any payments the balances allow."""
     names = ["M1", "M2", "M3", "M4", "FRIEND", "SHOP", "CASH_A"]
     money = {name: START.get(name, 0) for name in names}
@@ -215,6 +279,6 @@ def test_stolen_money_always_adds_up(moves):
             channel = "P2M" if names[dst] == "SHOP" else "P2P"
             time = at("10:00") + pd.Timedelta(minutes=i // 2)
             rows.append((time, names[src], names[dst], amount, channel))
-    result = run(pay(*rows), "23:00", max_hops=2)
+    result = run(pay(*rows), "23:00", rule=rule, max_hops=2)
     assert total(result) == 5_000_00
     assert (result.freeze_list["recoverable"] == result.freeze_list["tainted_held"]).all()
