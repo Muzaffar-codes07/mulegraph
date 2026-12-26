@@ -21,7 +21,7 @@ BALANCE_RANGE_PAISE: dict[str, tuple[int, int]] = {
     "salaried": (2_000_000, 15_000_000),
     "shopkeeper": (1_500_000, 12_000_000),
     "elderly": (1_500_000, 10_000_000),
-    "merchant": (20_000_000, 150_000_000),
+    "merchant": (100_000_000, 500_000_000),
 }
 
 # Diurnal UPI hour-of-day weights (00:00..23:00), summing to 1.0
@@ -91,6 +91,8 @@ class Population:
     merchant_idx: np.ndarray
     family_parent: dict[int, int]
     salaried_family: dict[int, list[int]]
+    salary_payer: dict[int, int]
+    pension_payer: dict[int, int]
     p2p_contacts: np.ndarray  # (n_regular, 5) fixed friend/family contacts
     p2m_contacts: np.ndarray  # (n_regular, 4) fixed local shop/merchant contacts
     sender_pool: np.ndarray
@@ -161,6 +163,30 @@ def build_population(
             members = rng.choice(fam_pool, size=min(k, len(fam_pool)), replace=False)
             salaried_family[int(sal)] = [int(m) for m in members]
 
+    # Fixed payroll/pension payers opened before Day 1, spread evenly so none run dry
+    pre_opened = opened_at_us[:n_reg] < start_us
+    payroll_candidates = merchant_idx[pre_opened[merchant_idx]]
+    if len(payroll_candidates) == 0:
+        payroll_candidates = merchant_idx
+    if len(payroll_candidates) == 0:
+        payroll_candidates = shopkeeper_idx[pre_opened[shopkeeper_idx]]
+    if len(payroll_candidates) == 0:
+        payroll_candidates = np.flatnonzero(pre_opened)
+    if len(payroll_candidates) == 0:
+        payroll_candidates = np.arange(n_reg, dtype=np.int64)
+
+    salary_payer: dict[int, int] = {}
+    if len(salaried_idx) > 0:
+        perm = rng.permutation(payroll_candidates)
+        for i, sal in enumerate(salaried_idx):
+            salary_payer[int(sal)] = int(perm[i % len(perm)])
+
+    pension_payer: dict[int, int] = {}
+    if len(elderly_idx) > 0:
+        perm = rng.permutation(payroll_candidates)
+        for i, eld in enumerate(elderly_idx):
+            pension_payer[int(eld)] = int(perm[i % len(perm)])
+
     # Small clustered P2P contact circle (5 contacts/person, seeded with family)
     offsets = rng.integers(1, min(16, max(2, n_reg)), size=(n_reg, 5), dtype=np.int64)
     signs = rng.choice(np.array([-1, 1], dtype=np.int64), size=(n_reg, 5), replace=True)
@@ -200,6 +226,8 @@ def build_population(
         merchant_idx=merchant_idx,
         family_parent=family_parent,
         salaried_family=salaried_family,
+        salary_payer=salary_payer,
+        pension_payer=pension_payer,
         p2p_contacts=p2p_contacts,
         p2m_contacts=p2m_contacts,
         sender_pool=sender_pool,
@@ -228,15 +256,15 @@ def scheduled_habit_events_for_hour(
         return h_start_us + int(rng.integers(1, 3600)) * 1_000_000
 
     # Salary (day 1, 31) and pension (day 1, 31) spread over hours 9, 10, 11
-    if day in (1, 31) and hour in (9, 10, 11) and len(payers) > 0:
+    if day in (1, 31) and hour in (9, 10, 11):
         for sal in pop.salaried_idx:
             if int(sal) % 3 == (hour - 9):
-                src = int(rng.choice(payers))
+                src = pop.salary_payer[int(sal)]
                 amt = int(rng.integers(25_000, 120_001)) * 100
                 events.append((rand_ts(), src, int(sal), amt, "SALARY"))
         for eld in pop.elderly_idx:
             if int(eld) % 3 == (hour - 9):
-                src = int(rng.choice(payers))
+                src = pop.pension_payer[int(eld)]
                 amt = int(rng.integers(10_000, 40_001)) * 100
                 events.append((rand_ts(), src, int(eld), amt, "PENSION"))
 
@@ -253,7 +281,7 @@ def scheduled_habit_events_for_hour(
                     amt = int(rng.integers(2_000, 10_001)) * 100
                     events.append((rand_ts(), sal_idx, m_idx, amt, "P2P"))
 
-    # Weekly shopkeeper supplier payouts (Wed) & merchant settlements (Fri)
+    # Weekly shopkeeper supplier payouts (Wed)
     if day % 7 == 3 and 14 <= hour <= 17 and len(payers) > 0:
         slot = hour - 14
         for shop in pop.shopkeeper_idx:
@@ -261,20 +289,6 @@ def scheduled_habit_events_for_hour(
                 dst = int(rng.choice(payers))
                 amt = int(rng.integers(5_000, 35_001)) * 100
                 events.append((rand_ts(), int(shop), dst, amt, "P2P"))
-    if day % 7 == 5 and 16 <= hour <= 18:
-        slot = hour - 16
-        for merch in pop.merchant_idx:
-            if int(merch) % 3 == slot:
-                sink = pop.cash_sink_idx[str(pop.bank_ids[int(merch)])]
-                amt = int(rng.integers(10_000, 80_001)) * 100
-                events.append((rand_ts(), int(merch), sink, amt, "ATM_CASHOUT"))
 
     events.sort(key=lambda e: e[0])
     return events
-
-
-def sample_persona_amount(persona: str, rng: np.random.Generator) -> int:
-    """Sample a realistic whole-rupee spending amount (paise) for a persona."""
-    lo, hi = PERSONA_SPEND_PAISE.get(persona, (10_000, 500_000))
-    val = int(round(np.exp(rng.uniform(np.log(lo), np.log(hi))) / 100.0)) * 100
-    return max(lo, min(hi, val))

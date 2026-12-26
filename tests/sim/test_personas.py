@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pandas as pd
 
-from mulegraph.days import DAY_1
+from mulegraph.days import DAY_1, day_of
 from mulegraph.sim import SimConfig, World
 
 
@@ -60,3 +60,22 @@ def test_recurring_contacts_median_bounded() -> None:
     counts = sorted(len((sent.get(a, set()) | recv.get(a, set())) - {a}) for a in reg_ids)
     median_contacts = counts[len(counts) // 2]
     assert 3 <= median_contacts <= 25
+
+
+def test_open_salaried_and_elderly_accounts_get_paid() -> None:
+    cfg = SimConfig.for_level(3, seed=42, n_accounts=2_000, n_banks=8, days=45)
+    out = World(cfg).run()
+    accounts = out.accounts.set_index("account_id")
+    pay = out.payments.assign(day=out.payments["ts"].map(lambda ts: day_of(ts, n_days=45)))
+
+    for persona, channel in (("salaried", "SALARY"), ("elderly", "PENSION")):
+        group = accounts[accounts["persona"] == persona]
+        paid = pay[pay["channel"] == channel]
+        for day in (1, 31):
+            day_cutoff = DAY_1 + pd.Timedelta(days=day - 1)
+            expected_open = set(group[group["opened_at"] <= day_cutoff].index)
+            got_paid = set(paid[paid["day"] == day]["dst_account"])
+            assert expected_open <= got_paid, f"missing {channel} on day {day}"
+
+        both = paid[paid["day"].isin([1, 31])].groupby("dst_account")["src_account"].nunique()
+        assert (both == 1).all(), f"{channel} payer changed between month 1 and month 2"
