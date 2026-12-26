@@ -1,7 +1,7 @@
 import pandas as pd
 import pytest
 
-from mulegraph.eval.split import held_out_rings, left_out, split_days
+from mulegraph.eval.split import PARTS, left_out, split_days, split_rings
 
 
 def truth(n_rings: int) -> pd.DataFrame:
@@ -19,15 +19,10 @@ def rings_used(accounts: pd.DataFrame, part: str, seed: int) -> set[str]:
 @pytest.mark.parametrize("seed", range(5))
 def test_ring_split_disjoint(seed):
     accounts = truth(70)
-    train = rings_used(accounts, "train", seed)
-    test = rings_used(accounts, "test", seed)
-    assert not train & test
-    assert (len(train), len(test)) == (49, 21)
-
-
-def test_validation_uses_the_training_rings():
-    accounts = truth(70)
-    assert rings_used(accounts, "validation", 42) == rings_used(accounts, "train", 42)
+    train, validation, test = (rings_used(accounts, part, seed) for part in PARTS)
+    assert not (train & validation or train & test or validation & test)
+    # 55%, 15% and 30%, where half a ring is rounded to an even number.
+    assert (len(train), len(validation), len(test)) == (39, 10, 21)
 
 
 @pytest.mark.parametrize("part", ["train", "validation", "test"])
@@ -40,17 +35,17 @@ def test_accounts_outside_any_ring_are_never_left_out(part):
 def test_the_same_seed_gives_the_same_split():
     accounts = truth(70)
     shuffled = accounts.sample(frac=1, random_state=1)
-    assert held_out_rings(accounts, 42) == held_out_rings(shuffled, 42)
-    assert held_out_rings(accounts, 42) != held_out_rings(accounts, 43)
+    assert split_rings(accounts, 42) == split_rings(shuffled, 42)
+    assert split_rings(accounts, 42) != split_rings(accounts, 43)
 
 
-def test_two_rings_give_one_to_each_side():
-    assert len(held_out_rings(truth(2), seed=42)) == 1
+def test_three_rings_give_one_to_each_part():
+    assert [len(rings) for rings in split_rings(truth(3), seed=42).values()] == [1, 1, 1]
 
 
-def test_one_ring_cannot_be_split():
-    with pytest.raises(ValueError, match="at least 2 rings"):
-        held_out_rings(truth(1), seed=42)
+def test_two_rings_are_too_few():
+    with pytest.raises(ValueError, match="at least 3 rings"):
+        split_rings(truth(2), seed=42)
 
 
 def test_an_unknown_part_is_rejected():

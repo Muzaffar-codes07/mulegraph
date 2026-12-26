@@ -1,6 +1,11 @@
 """The MuleGraph model: XGBoost on the account features plus the 32 numbers from the graph."""
 
+import json
+from dataclasses import asdict
+from pathlib import Path
+
 import pandas as pd
+import torch
 import yaml
 from xgboost import XGBClassifier
 
@@ -48,6 +53,26 @@ class MuleGraphScorer:
         if cp.graph is None:
             raise ValueError(f"the checkpoint {cp.ts} needs a graph")
         return cp.features.join(embeddings(self.network, cp.graph))
+
+    def save(self, folder: Path) -> None:
+        """Write the trained model to a folder that already exists."""
+        torch.save(self.network.state_dict(), folder / "network.pt")
+        self.xgboost.save_model(folder / "xgboost.json")
+        (folder / "settings.json").write_text(json.dumps(asdict(self.settings)), encoding="utf-8")
+
+    @classmethod
+    def load(cls, folder: Path) -> "MuleGraphScorer":
+        """A saved model, ready to score. Its network_history isn't saved."""
+        settings = json.loads((folder / "settings.json").read_text(encoding="utf-8"))
+        scorer = cls(GraphSettings(**settings))
+        weights = torch.load(folder / "network.pt", weights_only=True)
+        scorer.network = MuleSAGE(
+            len(weights["mean"]), scorer.settings.hidden, scorer.settings.embedding
+        )
+        scorer.network.load_state_dict(weights)
+        scorer.xgboost = XGBClassifier()
+        scorer.xgboost.load_model(folder / "xgboost.json")
+        return scorer
 
     def _labelled(self, checkpoints: list[Checkpoint]) -> tuple[pd.DataFrame, pd.Series]:
         x = pd.concat([self.inputs(cp).loc[cp.labels.index] for cp in checkpoints])
