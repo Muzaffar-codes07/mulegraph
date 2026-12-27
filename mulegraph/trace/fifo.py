@@ -1,7 +1,10 @@
-"""Follow stolen money from account to account, first in, first out.
+"""Follow stolen money from account to account, with one of two rules.
 
-Each account the money reaches is a queue: what came in first goes out first. Money that was
-already there when the stolen money arrived came in earlier, so it goes out before it.
+fifo: each account the money reaches is a queue, so what came in first goes out first. Money that
+was already there when the stolen money arrived came in earlier, so it goes out before it.
+
+proportional: an account's money is mixed. If a quarter of it is stolen, a quarter of every payment
+it makes is stolen too.
 """
 
 from collections import deque
@@ -53,12 +56,14 @@ def trace(
     """Follow one reported payment until the moment it was reported.
 
     balances: paise in each account at reported_at, indexed by account_id.
+    rule: "fifo" or "proportional", explained at the top of this file.
     max_hops: counted from the account the victim paid, which is hop 0.
     window: how long stolen money may wait in an account and still be followed.
     scores: not used yet. #71 adds it.
     """
-    if rule != "fifo":
-        raise ValueError(f"unknown rule {rule!r}: only 'fifo' works so far")
+    if rule not in RULES:
+        raise ValueError(f"unknown rule {rule!r}: use one of {', '.join(RULES)}")
+    take = RULES[rule]
     known = (payments["ts"] >= complaint.ts) & (payments["ts"] <= complaint.reported_at)
     events = payments[known].sort_values(["ts", "txn_id"])
     reported = events[
@@ -82,7 +87,7 @@ def trace(
         moved: list[Lot] = [(amount, None)]
         hop = 0
         if src in lots:
-            moved = _spend(lots[src], amount, src)
+            moved = take(lots[src], amount, src)
             hop = hops[src] + 1
             for i, (part, arrived) in enumerate(moved):
                 if arrived and (hop > max_hops or p.ts > arrived + window):
@@ -129,7 +134,7 @@ def _balances_before(events: pd.DataFrame, balances: pd.Series) -> dict[str, int
     return (balances.loc[change.index] - change).to_dict()
 
 
-def _spend(queue: deque[Lot], amount: int, account: str) -> list[Lot]:
+def _take_first(queue: deque[Lot], amount: int, account: str) -> list[Lot]:
     """Take an amount from the front of an account's queue."""
     taken = []
     while amount:
@@ -142,6 +147,35 @@ def _spend(queue: deque[Lot], amount: int, account: str) -> list[Lot]:
         taken.append((part, arrived))
         amount -= part
     return taken
+
+
+def _take_share(queue: deque[Lot], amount: int, account: str) -> list[Lot]:
+    """Take the same share of all the money in an account.
+
+    Whole paise only: the stolen part is rounded down, and the account's own money fills the gap.
+    """
+    total = sum(part for part, _ in queue)
+    if amount > total:
+        raise _mismatch(account)
+    parts: dict[pd.Timestamp | None, int] = {}  # by arrival time, so that the list stays short
+    for part, arrived in queue:
+        parts[arrived] = parts.get(arrived, 0) + part
+    parts[None] = parts.pop(None, 0)  # the account's own money goes last
+    queue.clear()
+    taken = []
+    seen = out = 0
+    for arrived, part in parts.items():
+        seen += part
+        share = amount * seen // total - out
+        out += share
+        if share:
+            taken.append((share, arrived))
+        if part > share:
+            queue.append((part - share, arrived))
+    return taken
+
+
+RULES = {"fifo": _take_first, "proportional": _take_share}
 
 
 def _mismatch(account: str) -> ValueError:
