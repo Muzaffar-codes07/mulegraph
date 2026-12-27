@@ -1,5 +1,7 @@
 """The per-account baseline: MuleGraph's XGBoost on the account features, without the graph."""
 
+from pathlib import Path
+
 import pandas as pd
 from xgboost import XGBClassifier
 
@@ -28,6 +30,18 @@ class PerAccountScorer:
         return pd.Series(self.xgboost.predict_proba(x)[:, 1], index=x.index, name="score").clip(
             0, 1
         )
+
+    def save(self, folder: Path) -> None:
+        """Write the trained model to a folder that already exists."""
+        self.xgboost.save_model(folder / "per_account.json")
+
+    @classmethod
+    def load(cls, folder: Path) -> "PerAccountScorer":
+        """A saved model, ready to score."""
+        scorer = cls()
+        scorer.xgboost = XGBClassifier()
+        scorer.xgboost.load_model(folder / "per_account.json")
+        return scorer
 
 
 def _labelled(checkpoints: list[Checkpoint]) -> tuple[pd.DataFrame, pd.Series]:

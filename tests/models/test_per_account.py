@@ -3,7 +3,9 @@ import pandas as pd
 import pytest
 
 from mulegraph.io import FEATURE_COLUMNS
+from mulegraph.models import per_account
 from mulegraph.models.base import BaseScorer, Checkpoint
+from mulegraph.models.boosting import fit_xgboost
 from mulegraph.models.per_account import PerAccountScorer
 
 
@@ -45,6 +47,27 @@ def test_the_same_data_gives_the_same_scores():
     first.fit(train, val)
     second.fit(train, val)
     pd.testing.assert_series_equal(first.score(test), second.score(test))
+
+
+def test_a_saved_model_gives_the_same_scores(tmp_path):
+    scorer = PerAccountScorer()
+    scorer.fit([checkpoint(d, d) for d in range(1, 5)], [checkpoint(5, 5)])
+    scorer.save(tmp_path)
+    loaded = PerAccountScorer.load(tmp_path)
+    test = checkpoint(6, 6, labelled=False)
+    pd.testing.assert_series_equal(loaded.score(test), scorer.score(test))
+
+
+def test_every_training_checkpoint_is_used(monkeypatch):
+    seen = {}
+
+    def spy(x_train, y_train, x_val, y_val):
+        seen["train"], seen["val"] = len(x_train), len(x_val)
+        return fit_xgboost(x_train, y_train, x_val, y_val)
+
+    monkeypatch.setattr(per_account, "fit_xgboost", spy)
+    PerAccountScorer().fit([checkpoint(d, d) for d in range(1, 5)], [checkpoint(5, 5)])
+    assert seen == {"train": 4 * 60, "val": 60}
 
 
 def test_only_labelled_accounts_are_used_for_training():
