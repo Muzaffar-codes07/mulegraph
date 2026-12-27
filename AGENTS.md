@@ -8,7 +8,7 @@ Three people build MuleGraph. Every task is one GitHub issue.
 - **Who is doing what:** [project board](https://github.com/users/Muzaffar-codes07/projects/3)
 - **How things should work:** #103 (file formats, database, API), #104 (how each part works), #105 (requirements and tests), #106 (architecture, screens, setup)
 
-The repo is private, so read issues with the [GitHub CLI](https://cli.github.com/), for example `gh issue view 103`. Sign in once with `gh auth login`.
+Read issues with the [GitHub CLI](https://cli.github.com/), for example `gh issue view 103`. Sign in once with `gh auth login`. The repo is public, so anyone can read what you push or post.
 
 ## Find your task
 
@@ -29,7 +29,7 @@ The repo is private, so read issues with the [GitHub CLI](https://cli.github.com
 - Branch from `main`, with the branch name given in the issue. Never branch from someone else's branch.
 - Write `Closes #<number>` in the pull request description. Merging then closes the issue and unblocks whoever waits for it.
 - If it grows past about 500 changed lines, not counting lock files and mock data, stop and split the issue.
-- The reviewer named in the issue approves, CI is green, then the owner merges with squash. Have at most one pull request waiting for review.
+- The reviewer named in the issue approves, CI is green, then the owner merges with squash. Have at most one pull request waiting with each reviewer.
 - The closed pull requests #1–#6, #101 and #102 are a first attempt. Don't merge them or build on them.
 
 ## If the issue is blocked
