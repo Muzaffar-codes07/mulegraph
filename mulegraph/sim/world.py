@@ -11,7 +11,10 @@ import pandas as pd
 
 from mulegraph import io
 from mulegraph.days import day_bounds
+from mulegraph.sim.complaints import build_complaints
 from mulegraph.sim.config import SimConfig
+from mulegraph.sim.gangs import GangPlanner, PlannedHop
+from mulegraph.sim.ledger import TaintLedger
 from mulegraph.sim.personas import (
     HOUR_US,
     HOUR_WEIGHTS,
@@ -20,6 +23,7 @@ from mulegraph.sim.personas import (
     build_population,
     scheduled_habit_events_for_hour,
 )
+from mulegraph.truth import Truth, write_truth
 
 
 def _ts_to_us(ts: pd.Timestamp) -> int:
@@ -38,31 +42,22 @@ def _git_commit() -> str:
         return "unknown"
 
 
-def _empty_complaints() -> pd.DataFrame:
-    return pd.DataFrame(
-        {
-            "complaint_id": pd.Series(dtype="object"),
-            "victim_account": pd.Series(dtype="object"),
-            "txn_id": pd.Series(dtype="int64"),
-            "amount_paise": pd.Series(dtype="int64"),
-            "reported_at": pd.Series(dtype="datetime64[us]"),
-        }
-    )
-
-
 @dataclass(frozen=True)
 class SimOutput:
-    """Validated simulator tables ready to write through mulegraph.io."""
+    """Validated simulator tables ready to write through mulegraph.io and mulegraph.truth."""
 
     accounts: pd.DataFrame
     payments: pd.DataFrame
+    complaints: pd.DataFrame
+    truth: Truth
     meta: io.Meta
 
     def write(self, out_dir: Path) -> Path:
         out = Path(out_dir)
         io.write_table(self.accounts, out, io.ACCOUNTS)
         io.write_table(self.payments, out, io.PAYMENTS)
-        io.write_table(_empty_complaints(), out, io.COMPLAINTS)
+        io.write_table(self.complaints, out, io.COMPLAINTS)
+        write_truth(self.truth, out)
         self.meta.write(out)
         return out
 
@@ -115,6 +110,9 @@ class World:
         )
 
         balances = pop.initial_balances.copy()
+        ledger = TaintLedger(pop.account_ids)
+        planner = GangPlanner.create(pop, ledger, cfg.days, start_us, rng)
+        cash_sink_set = set(pop.cash_sink_idx.values())
         p_txn: list[int] = []
         p_ts: list[int] = []
         p_src: list[int] = []
@@ -123,25 +121,63 @@ class World:
         p_ch: list[str] = []
         txn_id = 1
 
-        def exec_payment(ts_us: int, src: int, dst: int, raw_amt: int, ch: str) -> None:
+        def record_txn(ts_us: int, src: int, dst: int, amt: int, ch: str) -> int:
             nonlocal txn_id
-            if src == dst:
-                return
-            if ts_us < pop.opened_at_us[src] or ts_us < pop.opened_at_us[dst]:
-                return
-            avail = int(balances[src])
-            if avail < 100:
-                return
-            amt = min(raw_amt, avail)
+            cur = txn_id
             balances[src] -= amt
             balances[dst] += amt
-            p_txn.append(txn_id)
+            p_txn.append(cur)
             p_ts.append(ts_us)
             p_src.append(src)
             p_dst.append(dst)
             p_amt.append(amt)
             p_ch.append(ch)
             txn_id += 1
+            return cur
+
+        def exec_payment(ts_us: int, src: int, dst: int, raw_amt: int, ch: str) -> None:
+            if src == dst:
+                return
+            if ts_us < pop.opened_at_us[src] or ts_us < pop.opened_at_us[dst]:
+                return
+            # Normal life spends clean money only so mules do not leak case taint to friends.
+            avail = int(balances[src]) - ledger.tainted_total(src)
+            if avail < 100:
+                return
+            amt = min(raw_amt, avail)
+            record_txn(ts_us, src, dst, amt, ch)
+            ledger.record_clean_payment()
+
+        def exec_gang_hop(hop: PlannedHop) -> None:
+            if hop.kind == "theft":
+                clean_bals = ledger.clean_balances(balances)
+                src = planner.pick_victim(clean_bals, 1_000_00)
+                if src is None or src == hop.dst:
+                    return
+                if hop.ts_us < pop.opened_at_us[src] or hop.ts_us < pop.opened_at_us[hop.dst]:
+                    return
+                avail = int(clean_bals[src])
+                amt = min(hop.amount_paise, avail)
+                if amt < 100:
+                    return
+                tid = record_txn(hop.ts_us, src, hop.dst, amt, hop.channel)
+                ledger.record_theft(hop.case_id, src, hop.dst, tid, hop.ts_us, amt)
+                planner.enqueue_followup(hop, amt)
+                return
+
+            if hop.src == hop.dst:
+                return
+            if hop.ts_us < pop.opened_at_us[hop.src] or hop.ts_us < pop.opened_at_us[hop.dst]:
+                return
+            held = ledger.held_for(hop.src, hop.case_id)
+            amt = min(hop.amount_paise, held, int(balances[hop.src]))
+            if amt < 100:
+                return
+            tid = record_txn(hop.ts_us, hop.src, hop.dst, amt, hop.channel)
+            is_cashout = hop.channel == "P2M" or hop.dst in cash_sink_set
+            ledger.record_transfer(
+                hop.case_id, hop.src, hop.dst, tid, hop.ts_us, amt, is_cashout=is_cashout
+            )
 
         daily_base = n_reg * cfg.daily_txns_per_account
         n_p2p_cols = pop.p2p_contacts.shape[1]
@@ -154,13 +190,43 @@ class World:
             for hour in range(24):
                 h_start_us = day_start_us + hour * HOUR_US
                 habit_events = scheduled_habit_events_for_hour(day, hour, h_start_us, pop, rng)
+                gang_events = planner.pop_hour_events(day, hour)
                 h_idx = 0
-                h_len = len(habit_events)
+                g_idx = 0
+
+                def flush_scheduled_before(
+                    cutoff_us: int,
+                    cur_day: int = day,
+                    cur_hour: int = hour,
+                    cur_habits: list[tuple[int, int, int, int, str]] = habit_events,
+                ) -> None:
+                    nonlocal h_idx, g_idx, gang_events
+                    cur_len = len(cur_habits)
+                    while True:
+                        h_ts = cur_habits[h_idx][0] if h_idx < cur_len else None
+                        g_ts = gang_events[g_idx].ts_us if g_idx < len(gang_events) else None
+                        if (h_ts is None or h_ts > cutoff_us) and (
+                            g_ts is None or g_ts > cutoff_us
+                        ):
+                            break
+                        if g_ts is not None and (h_ts is None or g_ts <= h_ts):
+                            exec_gang_hop(gang_events[g_idx])
+                            g_idx += 1
+                            # Newly enqueued same-hour hops are merged in sorted order.
+                            same_hour = planner.pop_hour_events(cur_day, cur_hour)
+                            if same_hour:
+                                gang_events = sorted(
+                                    gang_events[g_idx:] + same_hour,
+                                    key=lambda h: h.ts_us,
+                                )
+                                g_idx = 0
+                        elif h_ts is not None:
+                            exec_payment(*cur_habits[h_idx])
+                            h_idx += 1
 
                 n_draws = int(rng.poisson(daily_base * float(HOUR_WEIGHTS[hour])))
                 if n_draws == 0:
-                    for ev in habit_events:
-                        exec_payment(*ev)
+                    flush_scheduled_before(h_start_us + HOUR_US)
                     continue
 
                 # Offset >= 1 second so Day 1 hour 0 never lands at exact 00:00:00
@@ -191,9 +257,7 @@ class World:
 
                 for i in order:
                     ts_us = h_start_us + int(sec_offsets[i])
-                    while h_idx < h_len and habit_events[h_idx][0] <= ts_us:
-                        exec_payment(*habit_events[h_idx])
-                        h_idx += 1
+                    flush_scheduled_before(ts_us)
 
                     src = int(srcs[i])
                     # Elderly accounts avoid 00:00-05:00 unless rare
@@ -213,9 +277,7 @@ class World:
 
                     exec_payment(ts_us, src, dst, int(raw_amts[i]), ch)
 
-                while h_idx < h_len:
-                    exec_payment(*habit_events[h_idx])
-                    h_idx += 1
+                flush_scheduled_before(h_start_us + HOUR_US)
 
         id_arr = np.asarray(pop.account_ids, dtype=object)
         src_arr = np.asarray(p_src, dtype=np.int64)
@@ -233,6 +295,9 @@ class World:
             }
         )
 
+        complaints_df = build_complaints(ledger.scam_records, pop.account_ids, rng)
+        truth_data = ledger.build_truth(p_txn)
+
         end_ts = start_ts + pd.Timedelta(days=cfg.days)
         meta = io.Meta(
             level=cfg.level,
@@ -241,7 +306,13 @@ class World:
             end_ts=end_ts.isoformat(),
             n_accounts=len(accounts_df),
             n_payments=len(payments_df),
-            n_rings=0,
+            n_rings=planner.n_rings,
             git_commit=_git_commit(),
         )
-        return SimOutput(accounts=accounts_df, payments=payments_df, meta=meta)
+        return SimOutput(
+            accounts=accounts_df,
+            payments=payments_df,
+            complaints=complaints_df,
+            truth=truth_data,
+            meta=meta,
+        )
