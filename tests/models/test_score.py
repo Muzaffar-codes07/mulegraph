@@ -1,0 +1,167 @@
+import json
+import shutil
+from dataclasses import replace
+from pathlib import Path
+
+import mlflow
+import pandas as pd
+import pyarrow.parquet as pq
+import pytest
+
+from mulegraph import io
+from mulegraph.days import DAY_1
+from mulegraph.eval.data import LabelledData
+from mulegraph.models import __main__ as training
+from mulegraph.models.graphsage import load_settings
+from mulegraph.models.hybrid import MuleGraphScorer
+from mulegraph.score import __main__ as command
+from mulegraph.score.hourly import write_scores
+from mulegraph.truth import ACCOUNTS_TRUTH
+
+# The dataset has 12 days, so the test days are 9 to 12.
+TEST_HOURS = pd.date_range(DAY_1 + pd.Timedelta(days=8), periods=97, freq="h")[1:]
+
+
+class Newest:
+    """Gives newer accounts a higher score. It remembers which hours it was asked for."""
+
+    def __init__(self, name: str):
+        self.name = name
+        self.seen = []
+
+    def score(self, cp) -> pd.Series:
+        assert cp.labels is None
+        self.seen.append(cp.ts)
+        return 1 / (1 + cp.features["account_age_days"])
+
+
+@pytest.fixture
+def folder(dataset, tmp_path):
+    """A copy without the answers, because scoring must work without them."""
+    copy = shutil.copytree(dataset, tmp_path / "copy")
+    (copy / ACCOUNTS_TRUTH.filename).unlink()
+    return copy
+
+
+def test_scores_complete(folder):
+    """One score for every open account, at every hour of the test days, for each model."""
+    models = [Newest("mulegraph"), Newest("rules")]
+    path = write_scores(folder, models, run_id="abc")
+    scores = io.read_table(folder, io.SCORES)
+    assert path == folder / "scores.parquet"
+    assert models[0].seen == models[1].seen == list(TEST_HOURS)
+
+    accounts = pd.read_parquet(folder / "accounts.parquet")
+    assert (accounts["opened_at"] < DAY_1).all()
+    expected = pd.MultiIndex.from_product([["mulegraph", "rules"], TEST_HOURS, accounts.account_id])
+    found = pd.MultiIndex.from_frame(scores[["model", "checkpoint_ts", "account_id"]])
+    assert len(scores) == len(expected)
+    assert set(found) == set(expected)
+
+
+def test_each_score_belongs_to_its_account_and_hour(folder, dataset):
+    model = Newest("rules")
+    write_scores(folder, [model], run_id="abc")
+    scores = io.read_table(folder, io.SCORES).set_index(["checkpoint_ts", "account_id"])["score"]
+    data = LabelledData(dataset)
+    for ts in (TEST_HOURS[0], TEST_HOURS[50], TEST_HOURS[-1]):
+        expected = model.score(data.checkpoint(ts)).astype("float32")
+        pd.testing.assert_series_equal(scores[ts], expected, check_names=False)
+
+
+def test_the_file_says_which_run_made_it(folder):
+    path = write_scores(folder, [Newest("mulegraph")], run_id="abc")
+    assert pq.read_schema(path).metadata[b"run_id"] == b"abc"
+
+
+@pytest.mark.parametrize(
+    "spoil",
+    [
+        lambda s: s.iloc[1:],
+        lambda s: s.sort_values(),
+        lambda s: s.where(s.index != s.index[3]),
+        lambda s: s * 1e6,
+        lambda s: -s,
+    ],
+    ids=["missing account", "other order", "empty score", "above 1", "below 0"],
+)
+def test_bad_scores_are_refused_and_the_old_file_stays(folder, monkeypatch, spoil):
+    (folder / "scores.parquet").write_bytes(b"old")
+    model = Newest("rules")
+    good = model.score
+
+    def bad_in_the_end(cp):
+        return spoil(good(cp)) if cp.ts == TEST_HOURS[-1] else good(cp)
+
+    monkeypatch.setattr(model, "score", bad_in_the_end)
+    with pytest.raises(ValueError, match="rules.*2026-06-13"):
+        write_scores(folder, [model], run_id="new")
+    assert (folder / "scores.parquet").read_bytes() == b"old"
+
+
+@pytest.fixture
+def trained(folder, dataset, tmp_path, monkeypatch):
+    """Two finished runs for the dataset. Returns their IDs, oldest first."""
+    monkeypatch.chdir(tmp_path)
+    before = mlflow.get_tracking_uri()
+    mlflow.set_tracking_uri(f"sqlite:///{(tmp_path / 'mlflow.db').as_posix()}")
+    ids = []
+    for epochs in (1, 2):
+        quick = replace(load_settings(), max_epochs=epochs)
+        monkeypatch.setattr(training, "MuleGraphScorer", lambda quick=quick: MuleGraphScorer(quick))
+        training.main(["train", "--data", str(dataset)])
+        ids.append(mlflow.last_active_run().info.run_id)
+    yield ids
+    mlflow.set_tracking_uri(before)
+
+
+def run_id_in(folder) -> str:
+    return pq.read_schema(folder / "scores.parquet").metadata[b"run_id"].decode()
+
+
+def test_the_command_scores_with_the_newest_run_or_the_one_asked_for(folder, dataset, trained):
+    old, new = trained
+    command.main(["--data", str(folder)])
+    assert run_id_in(folder) == new
+    scores = io.read_table(folder, io.SCORES)
+    assert set(scores["model"]) == {"mulegraph"}
+
+    files = mlflow.artifacts.download_artifacts(run_id=new, artifact_path="model")
+    model = MuleGraphScorer.load(Path(files))
+    last = scores[scores["checkpoint_ts"] == TEST_HOURS[-1]].set_index("account_id")["score"]
+    expected = model.score(LabelledData(dataset).checkpoint(TEST_HOURS[-1]))
+    pd.testing.assert_series_equal(last, expected.astype("float32"), check_names=False)
+
+    command.main(["--data", str(folder), "--run", old])
+    assert run_id_in(folder) == old
+
+
+def test_a_run_on_other_data_is_not_used(folder, trained):
+    meta = json.loads((folder / "meta.json").read_text(encoding="utf-8"))
+    meta["git_commit"] = "fff9999"
+    (folder / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
+    with pytest.raises(SystemExit, match="mulegraph.models train"):
+        command.main(["--data", str(folder)])
+    assert not (folder / "scores.parquet").exists()
+
+
+def test_a_run_that_failed_is_not_used(folder, trained):
+    old, new = trained
+    mlflow.MlflowClient().set_terminated(new, status="FAILED")
+    command.main(["--data", str(folder)])
+    assert run_id_in(folder) == old
+
+
+def test_the_dataset_folder_follows_from_level_and_seed(monkeypatch):
+    asked = []
+    monkeypatch.setattr(command, "score", lambda *given: asked.append(given))
+    command.main(["--level", "2", "--seed", "7"])
+    assert asked == [(Path("data/sim/level2_seed7"), None)]
+
+
+def test_a_dataset_that_starts_on_another_day_is_rejected(folder):
+    meta = json.loads((folder / "meta.json").read_text(encoding="utf-8"))
+    meta["start_ts"] = "2026-06-02 00:00:00"
+    (folder / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
+    with pytest.raises(ValueError, match="2026-06-02"):
+        write_scores(folder, [Newest("rules")], run_id="abc")
