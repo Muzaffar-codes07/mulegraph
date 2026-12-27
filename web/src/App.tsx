@@ -5,6 +5,7 @@ import { IconLock } from "@tabler/icons-react";
 
 import { AuthProvider, useAuth } from "./auth/AuthContext";
 import { AppLayout } from "./components/AppLayout";
+import { AlertsPage } from "./pages/Alerts";
 import { LoginPage } from "./pages/Login";
 import { PlaceholderPage } from "./pages/PlaceholderPage";
 
@@ -48,16 +49,7 @@ export function App() {
           }
         >
           <Route index element={<Navigate to="/alerts" replace />} />
-          <Route
-            path="/alerts"
-            element={
-              <PlaceholderPage
-                title="Alerts"
-                description="Daily top-50 alert queue for investigators."
-                ticket="#109"
-              />
-            }
-          />
+          <Route path="/alerts" element={<AlertsPage />} />
           <Route
             path="/complaints"
             element={
