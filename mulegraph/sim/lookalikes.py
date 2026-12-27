@@ -139,7 +139,7 @@ class LookalikePlanner:
             if supplier == shop and len(peers) > 1:
                 supplier = int(peers[peers != shop][0])
             step = max(2, days // 6)
-            for day in range(2, days + 1, step):
+            for day in range(int(rng.integers(2, 2 + step)), days + 1, step):
                 base = start_us + (day - 1) * DAY_US + 16 * HOUR_US
                 total_in = 0
                 for s in pick_senders(shop, int(rng.integers(5, 9))):
@@ -157,9 +157,7 @@ class LookalikePlanner:
         # 2. Festival / society collections: 6-10 small round inflows -> one lump payout.
         for col in collectors:
             payee = int(rng.choice(merchants))
-            col_days = sorted(
-                {min(days, max(2, d)) for d in (3, max(3, days // 2), max(3, days - 2))}
-            )
+            col_days = sorted({int(d) for d in rng.integers(1, days + 1, size=3)})
             for day in col_days:
                 base = start_us + (day - 1) * DAY_US + 11 * HOUR_US
                 total_in = 0
@@ -178,7 +176,7 @@ class LookalikePlanner:
         for org in splitters:
             merchant = int(rng.choice(merchants))
             step = max(3, days // 4)
-            for day in range(2, days + 1, step):
+            for day in range(int(rng.integers(2, 2 + step)), days + 1, step):
                 base = start_us + (day - 1) * DAY_US + 19 * HOUR_US
                 total_in = 0
                 for s in pick_senders(org, int(rng.integers(4, 7))):

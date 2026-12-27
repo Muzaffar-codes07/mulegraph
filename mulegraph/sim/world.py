@@ -270,7 +270,7 @@ class World:
                         np.int64
                     ),
                 )
-                round_p2p = rng.random(n_draws) < 0.20
+                round_p2p = rng.random(n_draws) < 0.40
 
                 for i in order:
                     ts_us = h_start_us + int(sec_offsets[i])
@@ -292,8 +292,8 @@ class World:
                     else:
                         dst = int(p2p_dsts[i])
                         ch = "P2P"
-                        if round_p2p[i]:
-                            amt = max(100_000, (amt // 100_000) * 100_000)
+                        if round_p2p[i] and amt >= 100_000:
+                            amt = amt // 100_000 * 100_000
 
                     exec_payment(ts_us, src, dst, amt, ch)
 
