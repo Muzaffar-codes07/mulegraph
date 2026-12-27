@@ -35,11 +35,21 @@ export function selectVisible(
   return { nodes, edges, total };
 }
 
-/** Green at score 0, red at score 1. */
+const LOW: [number, number, number] = [0x2f, 0x9e, 0x44]; // green, score 0
+const MID: [number, number, number] = [0xf0, 0x8c, 0x00]; // orange, score 0.5
+const HIGH: [number, number, number] = [0xe0, 0x31, 0x31]; // red, score 1
+
+const hex = (c: number[]): string =>
+  "#" + c.map((v) => Math.round(v).toString(16).padStart(2, "0")).join("");
+
+/**
+ * Green at score 0, orange at 0.5, red at 1, as a hex colour.
+ * Sigma reads only hex, rgb() and named colours; anything else, such as hsl(), is drawn black.
+ */
 export function scoreColor(score: number): string {
-  const s = Math.min(1, Math.max(0, score));
-  const hue = Math.round(120 * (1 - s));
-  return `hsl(${hue}, 70%, 45%)`;
+  const s = Number.isFinite(score) ? Math.min(1, Math.max(0, score)) : 0;
+  const [from, to, t] = s < 0.5 ? [LOW, MID, s * 2] : [MID, HIGH, (s - 0.5) * 2];
+  return hex(from.map((v, i) => v + (to[i]! - v) * t));
 }
 
 /** Centre in the middle, the others on rings around it in rank order. */

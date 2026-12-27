@@ -4,7 +4,7 @@ import { expect, test } from "vitest";
 import fixture from "../api/fixtures/account_graph.json";
 import type { AccountGraphResponse, GraphEdge, GraphNode } from "../api/types";
 import { PaymentGraph } from "./PaymentGraph";
-import { MAX_NODES, buildGraph, selectVisible } from "./paymentGraphHelpers";
+import { MAX_NODES, buildGraph, scoreColor, selectVisible } from "./paymentGraphHelpers";
 
 function bigGraph(n: number): AccountGraphResponse {
   const nodes: GraphNode[] = [];
@@ -46,6 +46,16 @@ test("shows the 100-node mock graph in full, with a larger centre and direction"
   expect(g.getNodeAttribute(centre.id, "size")).toBeGreaterThan(g.getNodeAttribute(other.id, "size"));
   expect(g.type).toBe("directed");
   expect(g.getEdgeAttribute(g.edges()[0], "type")).toBe("arrow");
+});
+
+test("node colours are hex, because Sigma draws hsl() as black", () => {
+  expect(scoreColor(0)).toBe("#2f9e44");
+  expect(scoreColor(1)).toBe("#e03131");
+  for (const s of [0, 0.25, 0.5, 0.97, 1, -1, 2, Number.NaN]) {
+    expect(scoreColor(s)).toMatch(/^#[0-9a-f]{6}$/);
+  }
+  const g = buildGraph(selectVisible(fixture as AccountGraphResponse));
+  g.forEachNode((_, attrs) => expect(attrs.color).toMatch(/^#[0-9a-f]{6}$/));
 });
 
 test("the caption says showing 200 of N", () => {
