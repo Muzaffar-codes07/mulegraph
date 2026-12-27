@@ -7,9 +7,9 @@ from pathlib import Path
 import pandas as pd
 
 from mulegraph import io, truth
-from mulegraph.days import DAY_1
+from mulegraph.days import DAY_1, day_of
 from mulegraph.eval.labels import labels_at
-from mulegraph.eval.split import held_out_rings, left_out, split_days
+from mulegraph.eval.split import left_out, split_days, split_rings
 from mulegraph.sim import SimConfig, World
 from mulegraph.sim.__main__ import main as sim_main
 
@@ -93,10 +93,17 @@ def test_taint_conservation(tmp_path: Path) -> None:
 def test_toy_supports_training_split() -> None:
     out = World(SimConfig.for_level(3, seed=42, toy=True)).run()
     splits = split_days(14)
-    assert len(held_out_rings(out.truth.accounts, seed=42)) == 1
+    assert len(split_rings(out.truth.accounts, seed=42)["test"]) == 1
     all_ids = pd.Index(out.accounts["account_id"])
+    scam_txns = out.truth.payments[out.truth.payments["scam_case_id"].notna()]["txn_id"]
+    scam_days = set(
+        out.payments.loc[out.payments["txn_id"].isin(scam_txns), "ts"].map(
+            lambda ts: day_of(ts, n_days=14)
+        )
+    )
 
     for part, days_range in splits.items():
+        assert scam_days & set(days_range), f"expected scam payments in {part} days"
         kept = all_ids.difference(pd.Index(sorted(left_out(out.truth.accounts, part, seed=42))))
         if part == "train":
             early_cp = DAY_1 + pd.Timedelta(days=list(days_range)[2], hours=23)

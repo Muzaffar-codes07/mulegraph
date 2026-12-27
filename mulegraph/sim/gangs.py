@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from mulegraph.eval.split import split_days
 from mulegraph.sim.ledger import TaintLedger
 from mulegraph.sim.personas import DAY_US, HOUR_US, Population
 
@@ -124,11 +125,11 @@ class GangPlanner:
     def _schedule_campaigns(self, days: int) -> None:
         if not self.rings or len(self._victim_candidates) == 0:
             return
-        campaign_days = (
-            [2, max(3, days * 4 // 10), max(4, days * 7 // 10)]
-            if days >= 10
-            else [min(days, 1 + i) for i in range(min(days, 3))]
-        )
+        if days >= 10:
+            day_splits = split_days(days)
+            campaign_days = [2, day_splits["validation"][-1], day_splits["test"][1]]
+        else:
+            campaign_days = [min(days, 1 + i) for i in range(min(days, 3))]
         case_num = 1
         for c_idx, day in enumerate(campaign_days):
             for r_idx, ring in enumerate(self.rings):
