@@ -39,7 +39,7 @@ def test_toy_dataset_schema(tmp_path: Path) -> None:
     assert set(mules["role"]) == {"mule_l1", "mule_l2", "cashout"}
     assert (mules["recruited_at"] <= mules["first_scam_in_at"]).all()
 
-    # #16: shops receiving P2M tainted money stop the taint and stay normal.
+    # #16: shops receiving P2M tainted money stop the taint and stay innocent (never mules).
     scam_txns = set(tr.payments.loc[tr.payments["scam_case_id"].notna(), "txn_id"])
     shops = set(
         ds.payments.loc[
@@ -47,8 +47,9 @@ def test_toy_dataset_schema(tmp_path: Path) -> None:
             "dst_account",
         ]
     )
-    assert shops and set(tr.accounts.loc[tr.accounts["account_id"].isin(shops), "role"]) == {
-        "normal"
+    assert shops and set(tr.accounts.loc[tr.accounts["account_id"].isin(shops), "role"]) <= {
+        "normal",
+        "lookalike",
     }
 
     assert not ds.complaints.empty

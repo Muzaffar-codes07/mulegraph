@@ -15,6 +15,7 @@ from mulegraph.sim.complaints import build_complaints
 from mulegraph.sim.config import SimConfig
 from mulegraph.sim.gangs import GangPlanner, PlannedHop
 from mulegraph.sim.ledger import TaintLedger
+from mulegraph.sim.lookalikes import LookalikeEvent, LookalikePlanner
 from mulegraph.sim.personas import (
     HOUR_US,
     HOUR_WEIGHTS,
@@ -112,6 +113,9 @@ class World:
         balances = pop.initial_balances.copy()
         ledger = TaintLedger(pop.account_ids)
         planner = GangPlanner.create(pop, ledger, cfg.days, start_us, rng)
+        n_mules = sum(1 for r in ledger.roles if r in ("mule_l1", "mule_l2", "cashout"))
+        lookalikes = LookalikePlanner.create(pop, ledger, n_mules, cfg.days, start_us, rng)
+        lookalike_mask = np.array([r == "lookalike" for r in ledger.roles], dtype=bool)
         cash_sink_set = set(pop.cash_sink_idx.values())
         p_txn: list[int] = []
         p_ts: list[int] = []
@@ -150,13 +154,14 @@ class World:
 
         def exec_gang_hop(hop: PlannedHop) -> None:
             if hop.kind == "theft":
-                clean_bals = ledger.clean_balances(balances)
-                src = planner.pick_victim(clean_bals, 1_000_00)
+                raw_clean = ledger.clean_balances(balances)
+                victim_bals = np.where(lookalike_mask, -1, raw_clean)
+                src = planner.pick_victim(victim_bals, 1_000_00)
                 if src is None or src == hop.dst:
                     return
                 if hop.ts_us < pop.opened_at_us[src] or hop.ts_us < pop.opened_at_us[hop.dst]:
                     return
-                avail = int(clean_bals[src])
+                avail = int(raw_clean[src])
                 amt = min(hop.amount_paise, avail)
                 if amt < 100:
                     return
@@ -191,25 +196,32 @@ class World:
                 h_start_us = day_start_us + hour * HOUR_US
                 habit_events = scheduled_habit_events_for_hour(day, hour, h_start_us, pop, rng)
                 gang_events = planner.pop_hour_events(day, hour)
+                look_events: list[LookalikeEvent] = lookalikes.pop_hour_events(day, hour)
                 h_idx = 0
                 g_idx = 0
+                l_idx = 0
 
                 def flush_scheduled_before(
                     cutoff_us: int,
                     cur_day: int = day,
                     cur_hour: int = hour,
                     cur_habits: list[tuple[int, int, int, int, str]] = habit_events,
+                    cur_looks: list[LookalikeEvent] = look_events,
                 ) -> None:
-                    nonlocal h_idx, g_idx, gang_events
+                    nonlocal h_idx, g_idx, l_idx, gang_events
                     cur_len = len(cur_habits)
+                    look_len = len(cur_looks)
                     while True:
                         h_ts = cur_habits[h_idx][0] if h_idx < cur_len else None
                         g_ts = gang_events[g_idx].ts_us if g_idx < len(gang_events) else None
-                        if (h_ts is None or h_ts > cutoff_us) and (
-                            g_ts is None or g_ts > cutoff_us
-                        ):
+                        l_ts = cur_looks[l_idx].ts_us if l_idx < look_len else None
+                        candidates = [
+                            t for t in (h_ts, g_ts, l_ts) if t is not None and t <= cutoff_us
+                        ]
+                        if not candidates:
                             break
-                        if g_ts is not None and (h_ts is None or g_ts <= h_ts):
+                        nxt = min(candidates)
+                        if g_ts is not None and g_ts == nxt:
                             exec_gang_hop(gang_events[g_idx])
                             g_idx += 1
                             # Newly enqueued same-hour hops are merged in sorted order.
@@ -220,6 +232,10 @@ class World:
                                     key=lambda h: h.ts_us,
                                 )
                                 g_idx = 0
+                        elif l_ts is not None and l_ts == nxt:
+                            ev = cur_looks[l_idx]
+                            exec_payment(ev.ts_us, ev.src, ev.dst, ev.amount_paise, ev.channel)
+                            l_idx += 1
                         elif h_ts is not None:
                             exec_payment(*cur_habits[h_idx])
                             h_idx += 1
@@ -254,6 +270,7 @@ class World:
                         np.int64
                     ),
                 )
+                round_p2p = rng.random(n_draws) < 0.20
 
                 for i in order:
                     ts_us = h_start_us + int(sec_offsets[i])
@@ -265,6 +282,7 @@ class World:
                         continue
 
                     r = float(rolls[i])
+                    amt = int(raw_amts[i])
                     if r < cfg.cashout_share:
                         dst = pop.cash_sink_idx[str(pop.bank_ids[src])]
                         ch = "ATM_CASHOUT"
@@ -274,8 +292,10 @@ class World:
                     else:
                         dst = int(p2p_dsts[i])
                         ch = "P2P"
+                        if round_p2p[i]:
+                            amt = max(100_000, (amt // 100_000) * 100_000)
 
-                    exec_payment(ts_us, src, dst, int(raw_amts[i]), ch)
+                    exec_payment(ts_us, src, dst, amt, ch)
 
                 flush_scheduled_before(h_start_us + HOUR_US)
 
