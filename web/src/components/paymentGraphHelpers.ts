@@ -5,6 +5,12 @@ export const MAX_NODES = 200;
 export const CENTER_SIZE = 18;
 export const NODE_SIZE = 7;
 
+/**
+ * Sigma 4 edge style. `head: "arrow"` draws an arrowhead at the account that received the
+ * money; it needs `extremityArrow()` in the renderer's edge primitives (see PaymentGraph).
+ */
+export const EDGE_STYLE = { color: "#868e96", size: 2, head: "arrow" } as const;
+
 export interface VisibleGraph {
   nodes: GraphNode[];
   edges: GraphEdge[];
@@ -82,11 +88,7 @@ export function buildGraph(visible: VisibleGraph): Graph {
   }
   for (const e of visible.edges) {
     if (e.src === e.dst || graph.hasDirectedEdge(e.src, e.dst)) continue;
-    graph.addDirectedEdge(e.src, e.dst, {
-      type: "arrow",
-      size: 2,
-      color: "#868e96",
-    });
+    graph.addDirectedEdge(e.src, e.dst);
   }
   return graph;
 }

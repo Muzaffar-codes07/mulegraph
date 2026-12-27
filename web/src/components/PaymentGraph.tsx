@@ -1,7 +1,7 @@
 import { Box, Text } from "@mantine/core";
 import { useEffect, useMemo, useRef } from "react";
 import type { AccountGraphResponse } from "../api/types";
-import { MAX_NODES, buildGraph, selectVisible } from "./paymentGraphHelpers";
+import { EDGE_STYLE, MAX_NODES, buildGraph, selectVisible } from "./paymentGraphHelpers";
 
 interface PaymentGraphProps {
   data: AccountGraphResponse;
@@ -18,9 +18,23 @@ export function PaymentGraph({ data, height = 480 }: PaymentGraphProps) {
     if (!el || typeof WebGL2RenderingContext === "undefined") return;
     let cancelled = false;
     let kill: (() => void) | undefined;
-    void import("sigma").then(({ default: Sigma }) => {
+    void Promise.all([import("sigma"), import("sigma/rendering")]).then(([sigma, rendering]) => {
       if (cancelled) return;
-      const renderer = new Sigma(buildGraph(visible), el);
+      const renderer = new sigma.default(buildGraph(visible), el, {
+        primitives: {
+          edges: { paths: [rendering.pathLine()], extremities: [rendering.extremityArrow()] },
+        },
+        styles: {
+          nodes: [
+            {
+              color: { attribute: "color" },
+              size: { attribute: "size" },
+              label: { attribute: "label" },
+            },
+          ],
+          edges: [EDGE_STYLE],
+        },
+      });
       kill = () => renderer.kill();
     });
     return () => {

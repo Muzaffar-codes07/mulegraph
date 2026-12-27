@@ -4,7 +4,13 @@ import { expect, test } from "vitest";
 import fixture from "../api/fixtures/account_graph.json";
 import type { AccountGraphResponse, GraphEdge, GraphNode } from "../api/types";
 import { PaymentGraph } from "./PaymentGraph";
-import { MAX_NODES, buildGraph, scoreColor, selectVisible } from "./paymentGraphHelpers";
+import {
+  EDGE_STYLE,
+  MAX_NODES,
+  buildGraph,
+  scoreColor,
+  selectVisible,
+} from "./paymentGraphHelpers";
 
 function bigGraph(n: number): AccountGraphResponse {
   const nodes: GraphNode[] = [];
@@ -45,7 +51,10 @@ test("shows the 100-node mock graph in full, with a larger centre and direction"
   const other = data.nodes.find((n) => !n.center)!;
   expect(g.getNodeAttribute(centre.id, "size")).toBeGreaterThan(g.getNodeAttribute(other.id, "size"));
   expect(g.type).toBe("directed");
-  expect(g.getEdgeAttribute(g.edges()[0], "type")).toBe("arrow");
+  const first = data.edges[0]!;
+  expect(g.hasDirectedEdge(first.src, first.dst)).toBe(true); // payer -> receiver
+  expect(g.hasDirectedEdge(first.dst, first.src)).toBe(false);
+  expect(EDGE_STYLE.head).toBe("arrow");
 });
 
 test("node colours are hex, because Sigma draws hsl() as black", () => {
