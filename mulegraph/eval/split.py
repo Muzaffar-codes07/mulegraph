@@ -1,7 +1,8 @@
 """What each part of the data may use, so that no model is tested on a gang it trained on.
 
-The data is split twice: by day, and by ring (one gang and its accounts). Test rings are
-left out of training and validation, and training rings are left out of the test.
+The data is split twice: by day, and by ring (one gang and its accounts). Each part has its
+own rings. If validation shared them with training, a model that only remembers the accounts
+it was shown would look good there, and we would tune towards it.
 """
 
 import numpy as np
@@ -10,7 +11,7 @@ import pandas as pd
 from mulegraph.days import N_DAYS
 
 PARTS = ("train", "validation", "test")
-TEST_SHARE = 0.3
+VALIDATION_SHARE, TEST_SHARE = 0.15, 0.3  # of the rings. The rest is for training.
 
 
 def split_days(n_days: int = N_DAYS) -> dict[str, range]:
@@ -25,13 +26,19 @@ def split_days(n_days: int = N_DAYS) -> dict[str, range]:
     }
 
 
-def held_out_rings(accounts_truth: pd.DataFrame, seed: int) -> set[str]:
-    """The 30% of rings kept for the test. The same seed always picks the same ones."""
+def split_rings(accounts_truth: pd.DataFrame, seed: int) -> dict[str, set[str]]:
+    """The rings of each part. The same seed always gives the same ones."""
     rings = sorted(accounts_truth["ring_id"].dropna().unique())
-    if len(rings) < 2:
-        raise ValueError(f"need at least 2 rings to split, found {len(rings)}")
+    if len(rings) < len(PARTS):
+        raise ValueError(f"need at least {len(PARTS)} rings to split, found {len(rings)}")
     n_test = max(1, round(TEST_SHARE * len(rings)))
-    return set(np.random.default_rng(seed).permutation(rings)[:n_test].tolist())
+    n_validation = max(1, round(VALIDATION_SHARE * len(rings)))
+    shuffled = np.random.default_rng(seed).permutation(rings).tolist()
+    return {
+        "train": set(shuffled[n_test + n_validation :]),
+        "validation": set(shuffled[n_test : n_test + n_validation]),
+        "test": set(shuffled[:n_test]),
+    }
 
 
 def left_out(accounts_truth: pd.DataFrame, part: str, seed: int) -> set[str]:
@@ -39,6 +46,5 @@ def left_out(accounts_truth: pd.DataFrame, part: str, seed: int) -> set[str]:
     if part not in PARTS:
         raise ValueError(f"part must be one of {PARTS}, not {part!r}")
     ring = accounts_truth["ring_id"]
-    held_out = ring.isin(held_out_rings(accounts_truth, seed))
-    drop = ring.notna() & ~held_out if part == "test" else held_out
+    drop = ring.notna() & ~ring.isin(split_rings(accounts_truth, seed)[part])
     return set(accounts_truth.loc[drop, "account_id"])
