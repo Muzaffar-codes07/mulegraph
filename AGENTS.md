@@ -8,7 +8,7 @@ Three people build MuleGraph. Every task is one GitHub issue.
 - **Who is doing what:** [project board](https://github.com/users/Muzaffar-codes07/projects/3)
 - **How things should work:** #103 (file formats, database, API), #104 (how each part works), #105 (requirements and tests), #106 (architecture, screens, setup)
 
-The repo is private, so read issues with the [GitHub CLI](https://cli.github.com/), for example `gh issue view 103`. Sign in once with `gh auth login`.
+Read issues with the [GitHub CLI](https://cli.github.com/), for example `gh issue view 103`. Sign in once with `gh auth login`. The repo is public, so anyone can read what you push or post.
 
 ## Find your task
 
