@@ -112,7 +112,7 @@ class World:
 
         balances = pop.initial_balances.copy()
         ledger = TaintLedger(pop.account_ids)
-        planner = GangPlanner.create(pop, ledger, cfg.days, start_us, rng)
+        planner = GangPlanner.create(pop, ledger, cfg.days, start_us, rng, level=cfg.level)
         n_mules = sum(1 for r in ledger.roles if r in ("mule_l1", "mule_l2", "cashout"))
         lookalikes = LookalikePlanner.create(pop, ledger, n_mules, cfg.days, start_us, rng)
         lookalike_mask = np.array([r == "lookalike" for r in ledger.roles], dtype=bool)
@@ -156,7 +156,7 @@ class World:
             if hop.kind == "theft":
                 raw_clean = ledger.clean_balances(balances)
                 victim_bals = np.where(lookalike_mask, -1, raw_clean)
-                src = planner.pick_victim(victim_bals, 1_000_00)
+                src = planner.pick_victim(victim_bals, 1_000_00, scam_type=hop.scam_type)
                 if src is None or src == hop.dst:
                     return
                 if hop.ts_us < pop.opened_at_us[src] or hop.ts_us < pop.opened_at_us[hop.dst]:
