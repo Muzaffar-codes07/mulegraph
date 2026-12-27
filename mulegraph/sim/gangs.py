@@ -20,17 +20,27 @@ LEVEL_SPLIT_CAP_PAISE = {
     4: 1_000_000,  # ₹10,000
     5: 500_000,  # ₹5,000
 }
+LEVEL_SPLIT_MIN_PAISE = {
+    1: 1_000_000,  # ₹10,000
+    2: 1_000_000,  # ₹10,000
+    3: 500_000,  # ₹5,000
+    4: 200_000,  # ₹2,000
+    5: 100_000,  # ₹1,000
+}
 LEVEL_DELAY_MEDIAN_MIN = {1: 10, 2: 60, 3: 240, 4: 720, 5: 2160}
 TOY_RING_COUNT = 3
 
 
-def _split_bounded(total: int, cap: int, rng: np.random.Generator, min_parts: int = 2) -> list[int]:
-    """Split whole-rupee total paise into parts all <= cap without an oversized remainder."""
+def _split_bounded(
+    total: int, cap: int, rng: np.random.Generator, min_parts: int = 2, floor: int = 500_000
+) -> list[int]:
+    """Split total paise into parts in [floor, cap] when total >= floor."""
     if total < 100:
         return []
-    if total <= cap and min_parts <= 1:
+    if total <= cap and (min_parts <= 1 or total < 2 * floor):
         return [total]
-    k = max(min_parts if total >= min_parts * 100 else 1, (total + cap - 1) // cap)
+    max_k = max(1, total // floor)
+    k = max(min(min_parts, max_k), (total + cap - 1) // cap)
     base = (total // k // 100) * 100
     parts = [base] * k
     rem = total - base * k
@@ -45,12 +55,13 @@ def _split_bounded(total: int, cap: int, rng: np.random.Generator, min_parts: in
             if parts[i] + rem <= cap:
                 parts[i] += rem
                 break
-    # Jitter pairs within [100, cap] so splits look uneven rather than identical.
+    part_floor = min(floor, min(parts))
+    # Jitter pairs within [part_floor, cap] so splits look uneven without tiny fragments.
     for _ in range(k):
         i, j = int(rng.integers(0, k)), int(rng.integers(0, k))
         if i == j:
             continue
-        room = min(parts[i] - 100, cap - parts[j])
+        room = min(parts[i] - part_floor, cap - parts[j])
         if room >= 100:
             shift = int(rng.integers(1, room // 100 + 1)) * 100
             parts[i] -= shift
@@ -100,11 +111,13 @@ class GangPlanner:
     ) -> None:
         self.rings = rings
         self._pending: dict[tuple[int, int], list[PlannedHop]] = {}
+        self._victim_of_case: dict[str, int] = {}
         self._victim_pools = victim_pools
         self._all_victims = all_victims
         self._shop_candidates = shop_candidates
         self._pop = pop
         self._level = level
+        self._split_min = LEVEL_SPLIT_MIN_PAISE.get(level, 500_000)
         self._split_cap = LEVEL_SPLIT_CAP_PAISE.get(level, 1_500_000)
         self._delay_med = LEVEL_DELAY_MEDIAN_MIN.get(level, 240)
         self._days = days
@@ -147,10 +160,14 @@ class GangPlanner:
             by_bank.setdefault(str(pop.bank_ids[int(idx)]), []).append(int(idx))
         avail_banks = [b for b, grp in by_bank.items() if grp]
 
-        # Start times: toy spans early days 1-3 so every split sees all 3 rings;
-        # full runs spread across days 2..days-3 with >= 25% starting in test days.
+        # Start times: toy spans train, validation, and test; full runs spread across 1-42.
         if is_toy:
-            start_days = [1 + (i % min(3, days)) for i in range(n_rings)]
+            if days >= 10:
+                parts = split_days(days)
+                toy_starts = [2, parts["validation"][-1], parts["test"][1]]
+                start_days = [toy_starts[i % len(toy_starts)] for i in range(n_rings)]
+            else:
+                start_days = [1 + (i % min(3, days)) for i in range(n_rings)]
         else:
             day_splits = split_days(days)
             test_start = day_splits["test"][0]
@@ -231,13 +248,8 @@ class GangPlanner:
 
         for r_idx, ring in enumerate(self.rings):
             if is_toy and day_splits is not None:
-                c_days = sorted(
-                    {
-                        max(ring.start_day, 2),
-                        day_splits["validation"][-1],
-                        day_splits["test"][1],
-                    }
-                )
+                toy_days = (2, day_splits["validation"][-1], day_splits["test"][1])
+                c_days = [d for d in toy_days if d >= ring.start_day]
             else:
                 n_cases = 2 if ring.start_day >= self._days - 5 else 3
                 c_days = sorted(
@@ -297,8 +309,17 @@ class GangPlanner:
         return self._pending.pop((day, hour), [])
 
     def pick_victim(
-        self, clean_balances: np.ndarray, min_needed: int, *, scam_type: str = "digital_arrest"
+        self,
+        clean_balances: np.ndarray,
+        min_needed: int,
+        *,
+        scam_type: str = "digital_arrest",
+        case_id: str = "",
     ) -> int | None:
+        if case_id and case_id in self._victim_of_case:
+            victim = self._victim_of_case[case_id]
+            return victim if clean_balances[victim] >= min_needed else None
+
         roll = float(self._rng.random())
         if scam_type == "digital_arrest":
             preferred = "elderly" if roll < 0.85 else "salaried"
@@ -307,6 +328,7 @@ class GangPlanner:
         else:
             preferred = "student" if roll < 0.55 else "salaried"
 
+        chosen: int | None = None
         for pool in (
             self._victim_pools.get(preferred, np.array([], dtype=np.int64)),
             self._all_victims,
@@ -315,11 +337,15 @@ class GangPlanner:
                 continue
             eligible = pool[clean_balances[pool] >= min_needed]
             if len(eligible) > 0:
-                return int(self._rng.choice(eligible))
-        if len(self._all_victims) == 0:
-            return None
-        best = int(self._all_victims[int(np.argmax(clean_balances[self._all_victims]))])
-        return best if clean_balances[best] >= 100 else None
+                chosen = int(self._rng.choice(eligible))
+                break
+        if chosen is None and len(self._all_victims) > 0:
+            best = int(self._all_victims[int(np.argmax(clean_balances[self._all_victims]))])
+            if clean_balances[best] >= 100:
+                chosen = best
+        if chosen is not None and case_id:
+            self._victim_of_case[case_id] = chosen
+        return chosen
 
     def _hop_delay_us(self, fast: bool = False) -> int:
         med = (
@@ -339,7 +365,11 @@ class GangPlanner:
         ring = self.rings[theft.ring_idx]
         fwd = actual_amt if theft.follow_mode == "full" else (actual_amt * 80 // 100 // 100) * 100
         l1_splits = _split_bounded(
-            fwd, self._split_cap, self._rng, min_parts=max(2, len(ring.mule_l2))
+            fwd,
+            self._split_cap,
+            self._rng,
+            min_parts=max(2, len(ring.mule_l2)),
+            floor=self._split_min,
         )
         t_cur = theft.ts_us
 
@@ -364,7 +394,9 @@ class GangPlanner:
                 cur_holder = next_l2
 
             if idx % 2 == 0:
-                for chunk in _split_bounded(part, self._split_cap, self._rng, min_parts=1):
+                for chunk in _split_bounded(
+                    part, self._split_cap, self._rng, min_parts=1, floor=self._split_min
+                ):
                     t_co = t_holder + self._hop_delay_us(fast=True)
                     self._add_event(
                         PlannedHop(
@@ -386,8 +418,14 @@ class GangPlanner:
                     )
             else:
                 shop = int(self._rng.choice(self._shop_candidates))
-                spend = (part * 75 // 100 // 100) * 100
-                for chunk in _split_bounded(spend, self._split_cap, self._rng, min_parts=1):
+                spend = (
+                    part
+                    if part <= self._split_min
+                    else max(self._split_min, (part * 80 // 100 // 100) * 100)
+                )
+                for chunk in _split_bounded(
+                    spend, self._split_cap, self._rng, min_parts=1, floor=self._split_min
+                ):
                     t_shop = t_holder + self._hop_delay_us(fast=True)
                     self._add_event(
                         PlannedHop(t_shop, theft.case_id, cur_holder, shop, chunk, "P2M", "forward")

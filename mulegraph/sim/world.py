@@ -156,7 +156,9 @@ class World:
             if hop.kind == "theft":
                 raw_clean = ledger.clean_balances(balances)
                 victim_bals = np.where(lookalike_mask, -1, raw_clean)
-                src = planner.pick_victim(victim_bals, 1_000_00, scam_type=hop.scam_type)
+                src = planner.pick_victim(
+                    victim_bals, 1_000_00, scam_type=hop.scam_type, case_id=hop.case_id
+                )
                 if src is None or src == hop.dst:
                     return
                 if hop.ts_us < pop.opened_at_us[src] or hop.ts_us < pop.opened_at_us[hop.dst]:
