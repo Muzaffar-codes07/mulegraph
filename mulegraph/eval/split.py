@@ -1,17 +1,16 @@
 """What each part of the data may use, so that no model is tested on a gang it trained on.
 
-The data is split twice: by day, and by ring (one gang and its accounts). Each part has its
-own rings. If validation shared them with training, a model that only remembers the accounts
-it was shown would look good there, and we would tune towards it.
+The data is split twice: by day, and by ring (one gang and its accounts). A ring belongs to the
+part in which it starts, so the test is about gangs that appear after the training ended. No two
+parts share a ring. If they did, a model that only remembers the accounts it was shown would
+look good.
 """
 
-import numpy as np
 import pandas as pd
 
-from mulegraph.days import N_DAYS
+from mulegraph.days import N_DAYS, day_of
 
 PARTS = ("train", "validation", "test")
-VALIDATION_SHARE, TEST_SHARE = 0.15, 0.3  # of the rings. The rest is for training.
 
 
 def split_days(n_days: int = N_DAYS) -> dict[str, range]:
@@ -26,25 +25,25 @@ def split_days(n_days: int = N_DAYS) -> dict[str, range]:
     }
 
 
-def split_rings(accounts_truth: pd.DataFrame, seed: int) -> dict[str, set[str]]:
-    """The rings of each part. The same seed always gives the same ones."""
-    rings = sorted(accounts_truth["ring_id"].dropna().unique())
-    if len(rings) < len(PARTS):
-        raise ValueError(f"need at least {len(PARTS)} rings to split, found {len(rings)}")
-    n_test = max(1, round(TEST_SHARE * len(rings)))
-    n_validation = max(1, round(VALIDATION_SHARE * len(rings)))
-    shuffled = np.random.default_rng(seed).permutation(rings).tolist()
-    return {
-        "train": set(shuffled[n_test + n_validation :]),
-        "validation": set(shuffled[n_test : n_test + n_validation]),
-        "test": set(shuffled[:n_test]),
-    }
+def split_rings(accounts_truth: pd.DataFrame, n_days: int = N_DAYS) -> dict[str, set[str]]:
+    """The rings of each part: those that first receive scam money on its days.
+
+    A ring that never received any is in no part.
+    """
+    starts = accounts_truth.groupby("ring_id")["first_scam_in_at"].min().dropna()
+    start_day = starts.map(lambda ts: day_of(ts, n_days))
+    found = {}
+    for part, days in split_days(n_days).items():
+        found[part] = set(start_day.index[start_day.isin(days)])
+        if not found[part]:
+            raise ValueError(f"no ring starts in the {part} days ({days[0]}-{days[-1]})")
+    return found
 
 
-def left_out(accounts_truth: pd.DataFrame, part: str, seed: int) -> set[str]:
+def left_out(accounts_truth: pd.DataFrame, part: str, n_days: int = N_DAYS) -> set[str]:
     """Accounts to take out of the labels in one part. Accounts in no ring always stay."""
     if part not in PARTS:
         raise ValueError(f"part must be one of {PARTS}, not {part!r}")
     ring = accounts_truth["ring_id"]
-    drop = ring.notna() & ~ring.isin(split_rings(accounts_truth, seed)[part])
+    drop = ring.notna() & ~ring.isin(split_rings(accounts_truth, n_days)[part])
     return set(accounts_truth.loc[drop, "account_id"])

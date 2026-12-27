@@ -1,56 +1,84 @@
 import pandas as pd
 import pytest
 
+from mulegraph.days import DAY_1
 from mulegraph.eval.split import PARTS, left_out, split_days, split_rings
 
 
-def truth(n_rings: int) -> pd.DataFrame:
-    """Three accounts in every ring, and ten accounts that belong to none."""
-    rings = [f"R{i:03d}" for i in range(n_rings) for _ in range(3)] + [None] * 10
-    ids = [f"A{i:06d}" for i in range(len(rings))]
-    return pd.DataFrame({"account_id": ids, "ring_id": rings})
+def truth(first_days: list[float]) -> pd.DataFrame:
+    """Three mules in every ring, and ten accounts that belong to none.
+
+    first_days: when each ring first receives scam money, in days since day 1 began. Its other
+    two mules get theirs one and two days later.
+    """
+    rings = [f"R{i:03d}" for i in range(len(first_days)) for _ in range(3)] + [None] * 10
+    days = [day + later for day in first_days for later in (0, 1, 2)] + [None] * 10
+    return pd.DataFrame(
+        {
+            "account_id": [f"A{i:06d}" for i in range(len(rings))],
+            "ring_id": rings,
+            "first_scam_in_at": DAY_1 + pd.to_timedelta(pd.Series(days, dtype=float), unit="D"),
+        }
+    )
 
 
-def rings_used(accounts: pd.DataFrame, part: str, seed: int) -> set[str]:
-    kept = accounts[~accounts["account_id"].isin(left_out(accounts, part, seed))]
-    return set(kept["ring_id"].dropna())
+def test_ring_split_disjoint():
+    """A ring belongs to the part in which it starts, even if some of its mules start later."""
+    accounts = truth([0.5, 23.5, 24.5, 29.5, 30.5, 44.5, 10])
+    assert split_rings(accounts) == {
+        "train": {"R000", "R001", "R006"},
+        "validation": {"R002", "R003"},
+        "test": {"R004", "R005"},
+    }
+    for part, rings in split_rings(accounts).items():
+        kept = accounts[~accounts["account_id"].isin(left_out(accounts, part))]
+        assert set(kept["ring_id"].dropna()) == rings
 
 
-@pytest.mark.parametrize("seed", range(5))
-def test_ring_split_disjoint(seed):
-    accounts = truth(70)
-    train, validation, test = (rings_used(accounts, part, seed) for part in PARTS)
-    assert not (train & validation or train & test or validation & test)
-    # 55%, 15% and 30%, where half a ring is rounded to an even number.
-    assert (len(train), len(validation), len(test)) == (39, 10, 21)
+def test_the_order_of_the_accounts_does_not_matter():
+    accounts = truth([12.5, 27.5, 40.5])
+    assert split_rings(accounts) == split_rings(accounts.iloc[::-1])
 
 
-@pytest.mark.parametrize("part", ["train", "validation", "test"])
+def test_midnight_belongs_to_the_day_that_just_ended():
+    second = 1 / 86_400
+    rings = split_rings(truth([24, 24 + second, 30, 30 + second]))
+    assert rings == {"train": {"R000"}, "validation": {"R001", "R002"}, "test": {"R003"}}
+
+
+def test_a_shorter_dataset_has_its_own_parts():
+    """14 days are 7, 2 and 5."""
+    rings = split_rings(truth([1.5, 8.5, 10.5]), n_days=14)
+    assert rings == {"train": {"R000"}, "validation": {"R001"}, "test": {"R002"}}
+
+
+@pytest.mark.parametrize("part", PARTS)
 def test_accounts_outside_any_ring_are_never_left_out(part):
-    accounts = truth(10)
+    accounts = truth([12.5, 27.5, 40.5])
     outside = set(accounts.loc[accounts["ring_id"].isna(), "account_id"])
-    assert not outside & left_out(accounts, part, seed=42)
+    assert not outside & left_out(accounts, part)
 
 
-def test_the_same_seed_gives_the_same_split():
-    accounts = truth(70)
-    shuffled = accounts.sample(frac=1, random_state=1)
-    assert split_rings(accounts, 42) == split_rings(shuffled, 42)
-    assert split_rings(accounts, 42) != split_rings(accounts, 43)
+@pytest.mark.parametrize("part", PARTS)
+def test_a_ring_that_never_received_scam_money_is_in_no_part(part):
+    accounts = truth([12.5, 27.5, 40.5, 1])
+    idle = accounts["ring_id"] == "R003"
+    accounts.loc[idle, "first_scam_in_at"] = pd.NaT
+    assert set(accounts.loc[idle, "account_id"]) <= left_out(accounts, part)
 
 
-def test_three_rings_give_one_to_each_part():
-    assert [len(rings) for rings in split_rings(truth(3), seed=42).values()] == [1, 1, 1]
-
-
-def test_two_rings_are_too_few():
-    with pytest.raises(ValueError, match="at least 3 rings"):
-        split_rings(truth(2), seed=42)
+@pytest.mark.parametrize(
+    ("first_days", "missing"),
+    [([27.5, 40.5], "train"), ([12.5, 40.5], "validation"), ([12.5, 27.5], "test")],
+)
+def test_every_part_needs_a_ring(first_days, missing):
+    with pytest.raises(ValueError, match=f"no ring starts in the {missing} days"):
+        split_rings(truth(first_days))
 
 
 def test_an_unknown_part_is_rejected():
     with pytest.raises(ValueError, match="val"):
-        left_out(truth(10), "val", seed=42)
+        left_out(truth([12.5, 27.5, 40.5]), "val")
 
 
 @pytest.mark.parametrize(

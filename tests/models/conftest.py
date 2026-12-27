@@ -8,7 +8,6 @@ import pandas as pd
 import pytest
 
 from mulegraph import io
-from mulegraph.eval.split import split_rings
 from mulegraph.features import account_features
 from mulegraph.features.graph import snapshot
 from mulegraph.models.base import Checkpoint
@@ -119,22 +118,15 @@ def world() -> World:
 def dataset(tmp_path_factory) -> Path:
     """The same kind of world, written to a folder as the simulator would.
 
-    Each part of the days also has mules from the rings of the other parts. So a ring that is
-    used where it shouldn't be changes the labels or the results.
+    Rings keep going after the days in which they start, so the later parts also have mules from
+    earlier rings. If one of those is used where it shouldn't be, the labels or results change.
     """
     folder = tmp_path_factory.mktemp("data") / "level3_seed42"
     rng = np.random.default_rng(1)
     accounts = _accounts(rng)
     rings = [f"R{i:03d}" for i in range(14)]
-    parts = split_rings(pd.DataFrame({"ring_id": rings}), seed=42)
     # The day each ring starts, counted from 0. Validation starts on day 6 and the test on day 8.
-    starts = {"train": [0, 1, 2, 3, 0, 1, 6, 8], "validation": [2, 6], "test": [2, 6, 8, 9]}
-    start = {
-        ring: day
-        for part in parts
-        for ring, day in zip(sorted(parts[part]), starts[part], strict=True)
-    }
-    first_day = [start[ring] for ring in rings] + [i % 4 for i in range(len(rings))]
+    first_day = [0, 1, 2, 3, 0, 1, 2, 3, 6, 7, 8, 9, 10, 8] + [i % 4 for i in range(len(rings))]
     payments, mules = _payments(rng, accounts["account_id"].to_numpy(), first_day)
 
     bank = accounts.set_index("account_id")["bank_id"]
