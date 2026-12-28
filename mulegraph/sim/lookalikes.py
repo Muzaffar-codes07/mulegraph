@@ -1,8 +1,9 @@
-"""Innocent look-alike behavior patterns (#110 / 04 TRD).
+"""Innocent look-alike behavior patterns (#110 / #153 / 04 TRD).
 
-Creates accounts that legitimately exhibit mule-like traffic (rapid pass-through,
-fan-in collections, bill-splits, salary-day bursts, and round amounts) while
-holding zero stolen money.
+Creates legitimate high-volume accounts (busy shopkeeper takings, festival/society
+collections, group bill-splits, salary-day bursts, and wedding/house family milestones)
+whose weekly amounts and payment counts overlap with mule rings while holding zero
+stolen money.
 """
 
 from __future__ import annotations
@@ -15,8 +16,14 @@ from mulegraph.sim.ledger import TaintLedger
 from mulegraph.sim.personas import DAY_US, HOUR_US, Population
 
 MIN_EVENT_GAP_US = 60 * 1_000_000
-ROUND_COLLECT_PAISE = (50_000, 100_000, 200_000)  # ₹500, ₹1,000, ₹2,000
-ROUND_FAMILY_PAISE = (100_000, 200_000, 300_000, 500_000)  # ₹1,000–₹5,000
+# Housing society / Ganesh-Diwali festival contributions: ₹1,500–₹5,000 per household.
+ROUND_COLLECT_PAISE = (150_000, 200_000, 300_000, 500_000)
+# Group dinner/travel splits: ₹1,000–₹4,000 per friend.
+ROUND_SPLIT_PAISE = (100_000, 150_000, 250_000, 400_000)
+# Salaried family support / rent share on payday: ₹5,000–₹20,000 per relative.
+ROUND_FAMILY_PAISE = (500_000, 1_000_000, 1_500_000, 2_000_000)
+# Wedding / home renovation / hospital contributions pooled by relatives: ₹10,000–₹30,000.
+ROUND_MILESTONE_PAISE = (1_000_000, 1_500_000, 2_000_000, 3_000_000)
 
 
 @dataclass(frozen=True)
@@ -68,7 +75,9 @@ class LookalikePlanner:
             ],
             dtype=np.int64,
         )
-        target = max(n_mules, round(0.025 * n_reg))
+        # Keep ~4% of regular accounts (and >= n_mules) as high-volume look-alikes so
+        # weekly >₹50,000 accounts are not overwhelmingly mules (#153).
+        target = max(n_mules, round(0.04 * n_reg))
         target = min(target, len(pre_normal))
 
         chosen: set[int] = set()
@@ -95,17 +104,19 @@ class LookalikePlanner:
             chosen.update(picked)
             return picked
 
-        q, rem = divmod(target, 4)
+        q, rem = divmod(target, 5)
         shopkeepers = pick_from(("shopkeeper",), q + (1 if rem > 0 else 0))
         collectors = pick_from(("salaried", "elderly", "student"), q + (1 if rem > 1 else 0))
         splitters = pick_from(("student", "salaried"), q + (1 if rem > 2 else 0))
-        salary_bursts = pick_from(("salaried",), target - len(chosen))
+        salary_bursts = pick_from(("salaried",), q + (1 if rem > 3 else 0))
+        milestones = pick_from(("salaried", "elderly"), target - len(chosen))
 
         accounts_by_type = {
             "shopkeeper_pass_through": shopkeepers,
             "festival_collection": collectors,
             "bill_split": splitters,
             "salary_burst": salary_bursts,
+            "family_milestone": milestones,
         }
         for grp in accounts_by_type.values():
             for idx in grp:
@@ -117,6 +128,17 @@ class LookalikePlanner:
         merchants = pop.merchant_idx[pop.opened_at_us[pop.merchant_idx] < start_us]
         if len(merchants) == 0:
             merchants = peers
+        wealthy_peers = np.array(
+            [
+                int(i)
+                for i in pre_normal
+                if str(pop.personas[int(i)]) in ("salaried", "elderly", "shopkeeper")
+                and pop.initial_balances[int(i)] >= 1_500_000
+            ],
+            dtype=np.int64,
+        )
+        if len(wealthy_peers) == 0:
+            wealthy_peers = peers
 
         def add_ev(ts_us: int, src: int, dst: int, amt: int, ch: str) -> None:
             if src == dst or ts_us < start_us or ts_us >= end_us:
@@ -127,41 +149,64 @@ class LookalikePlanner:
             bucket.append(LookalikeEvent(ts_us, src, dst, amt, ch))
             bucket.sort(key=lambda e: e.ts_us)
 
-        def pick_senders(hub: int, k: int) -> list[int]:
-            pool = peers[peers != hub]
+        local_circles: dict[int, np.ndarray] = {}
+
+        def pick_senders(hub: int, k: int, pool_arr: np.ndarray | None = None) -> list[int]:
+            base_pool = peers if pool_arr is None else pool_arr
+            if pool_arr is None:
+                circle = local_circles.get(hub)
+                if circle is None:
+                    cands = base_pool[base_pool != hub]
+                    n_circle = min(22, len(cands))
+                    circle = (
+                        rng.choice(cands, size=n_circle, replace=False)
+                        if n_circle > 0
+                        else np.array([], dtype=np.int64)
+                    )
+                    local_circles[hub] = circle
+                pool = circle
+            else:
+                pool = base_pool[base_pool != hub]
+            if len(pool) == 0:
+                pool = peers[peers != hub]
             if len(pool) == 0:
                 return []
             return [int(x) for x in rng.choice(pool, size=min(k, len(pool)), replace=False)]
 
-        # 1. Shopkeepers receiving afternoon inflows and forwarding takings within 1-3h.
+        # 1. Busy shopkeeper takings: 12-18 customer P2M receipts of ₹2,000-₹5,000
+        #    (₹35,000-₹75,000/day, twice a week -> ₹70k-₹1.4L/week) forwarded to supplier.
         for shop in shopkeepers:
             supplier = int(rng.choice(merchants))
             if supplier == shop and len(peers) > 1:
                 supplier = int(peers[peers != shop][0])
-            step = max(2, days // 6)
+            step = max(2, days // 12)
             for day in range(int(rng.integers(2, 2 + step)), days + 1, step):
                 base = start_us + (day - 1) * DAY_US + 16 * HOUR_US
                 total_in = 0
-                for s in pick_senders(shop, int(rng.integers(5, 9))):
-                    amt = int(rng.integers(5, 25)) * 10_000  # ₹500-₹2,400
+                for s in pick_senders(shop, int(rng.integers(10, 17))):
+                    amt = (
+                        int(rng.integers(20, 51)) * 10_000
+                    )  # ₹2,000-₹5,000 retail/wholesale basket
                     ts = base + int(rng.integers(1, 100)) * MIN_EVENT_GAP_US
                     add_ev(ts, s, shop, amt, "P2M")
                     total_in += amt
                 if total_in >= 10_000:
-                    fwd_amt = (total_in * int(rng.integers(80, 96)) // 100 // 100) * 100
+                    fwd_amt = (total_in * int(rng.integers(82, 96)) // 100 // 100) * 100
                     fwd_ts = (
                         base + 120 * MIN_EVENT_GAP_US + int(rng.integers(10, 90)) * MIN_EVENT_GAP_US
                     )
                     add_ev(fwd_ts, shop, supplier, fwd_amt, "P2P")
 
-        # 2. Festival / society collections: 6-10 small round inflows -> one lump payout.
+        # 2. Festival / housing-society collections: 12-20 round ₹1,500-₹5,000 inflows
+        #    (₹35,000-₹85,000/event across ~4 events) -> vendor settlement on P2M.
         for col in collectors:
             payee = int(rng.choice(merchants))
-            col_days = sorted({int(d) for d in rng.integers(1, days + 1, size=3)})
+            n_events = 2 if days <= 15 else 4
+            col_days = sorted({int(d) for d in rng.integers(2, days + 1, size=n_events)})
             for day in col_days:
                 base = start_us + (day - 1) * DAY_US + 11 * HOUR_US
                 total_in = 0
-                for s in pick_senders(col, int(rng.integers(6, 11))):
+                for s in pick_senders(col, int(rng.integers(12, 21))):
                     amt = int(rng.choice(ROUND_COLLECT_PAISE))
                     ts = base + int(rng.integers(1, 150)) * MIN_EVENT_GAP_US
                     add_ev(ts, s, col, amt, "P2P")
@@ -172,15 +217,15 @@ class LookalikePlanner:
                     )
                     add_ev(out_ts, col, payee, total_in, "P2M")
 
-        # 3. Group bill-splits: 4-6 friends send round shares -> organizer settles bill within 1h.
+        # 3. Group bill-splits (travel/events): 6-11 friends send ₹1,000-₹4,000 -> P2M bill.
         for org in splitters:
             merchant = int(rng.choice(merchants))
-            step = max(3, days // 4)
+            step = max(2, days // 8)
             for day in range(int(rng.integers(2, 2 + step)), days + 1, step):
                 base = start_us + (day - 1) * DAY_US + 19 * HOUR_US
                 total_in = 0
-                for s in pick_senders(org, int(rng.integers(4, 7))):
-                    amt = int(rng.choice(ROUND_COLLECT_PAISE))
+                for s in pick_senders(org, int(rng.integers(6, 12))):
+                    amt = int(rng.choice(ROUND_SPLIT_PAISE))
                     ts = base + int(rng.integers(1, 45)) * MIN_EVENT_GAP_US
                     add_ev(ts, s, org, amt, "P2P")
                     total_in += amt
@@ -190,9 +235,13 @@ class LookalikePlanner:
                     )
                     add_ev(out_ts, org, merchant, total_in, "P2M")
 
-        # 4. Salary-day bursts to family (13:00-16:00 on days 1 and 31, right after salary).
+        # 4. Salary-day bursts to family & rent (13:00-16:00 on days 1 and 31, ₹5,000-₹20,000).
         for sal in salary_bursts:
-            family = [int(x) for x in pop.p2p_contacts[sal] if int(x) != sal][:5]
+            family = [
+                int(x)
+                for x in pop.p2p_contacts[sal]
+                if int(x) != sal and ledger.roles[int(x)] == "normal"
+            ][:5]
             if len(family) < 4:
                 family = pick_senders(sal, 5)
             for day in (1, 31):
@@ -203,5 +252,38 @@ class LookalikePlanner:
                     amt = int(rng.choice(ROUND_FAMILY_PAISE))
                     ts = base + (j * 25 + int(rng.integers(1, 20))) * MIN_EVENT_GAP_US
                     add_ev(ts, sal, dst, amt, "P2P")
+
+        # 5. Wedding / house / medical milestone: relatives pool ₹10,000-₹30,000 (₹50k-₹1.2L),
+        #    and organizer pays 2-4 merchants (jeweller, builder, hospital) over 2-6 hours.
+        for hub in milestones:
+            n_milestones = 1 if days <= 15 else 2
+            m_days = sorted({int(d) for d in rng.integers(3, max(4, days), size=n_milestones)})
+            for day in m_days:
+                base = start_us + (day - 1) * DAY_US + 10 * HOUR_US
+                total_in = 0
+                for s in pick_senders(hub, int(rng.integers(4, 7)), pool_arr=wealthy_peers):
+                    amt = int(rng.choice(ROUND_MILESTONE_PAISE))
+                    ts = base + int(rng.integers(1, 160)) * MIN_EVENT_GAP_US
+                    add_ev(ts, s, hub, amt, "P2P")
+                    total_in += amt
+                if total_in >= 200_000:
+                    n_vendors = int(rng.integers(2, 5))
+                    vendors = [int(v) for v in rng.choice(merchants, size=n_vendors, replace=True)]
+                    rem_amt = (total_in * int(rng.integers(85, 98)) // 100 // 100) * 100
+                    weights = rng.dirichlet(np.ones(n_vendors))
+                    for k_idx, vendor in enumerate(vendors):
+                        share = (
+                            rem_amt
+                            if k_idx == n_vendors - 1
+                            else max(100_000, int(rem_amt * float(weights[k_idx])) // 100 * 100)
+                        )
+                        share = min(share, rem_amt)
+                        if share < 10_000:
+                            continue
+                        rem_amt -= share
+                        out_ts = (
+                            base + (200 + k_idx * 45 + int(rng.integers(5, 35))) * MIN_EVENT_GAP_US
+                        )
+                        add_ev(out_ts, hub, vendor, share, "P2M")
 
         return cls(accounts_by_type=accounts_by_type, events=events)
