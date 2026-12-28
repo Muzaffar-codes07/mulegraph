@@ -1,4 +1,4 @@
-"""Toy gang planner: victim -> L1 mule -> L2 mules -> cash-out (#108)."""
+"""Fraud rings, scam campaigns, cross-bank layering, and bounded splits (#31 / #104)."""
 
 from __future__ import annotations
 
@@ -10,15 +10,73 @@ from mulegraph.eval.split import split_days
 from mulegraph.sim.ledger import TaintLedger
 from mulegraph.sim.personas import DAY_US, HOUR_US, Population
 
-MIN_RING_MEMBERS = 4  # 1 mule_l1, 2 mule_l2, 1 cashout
+SCAM_TYPES = ("digital_arrest", "investment", "job")
+
+# Split caps (paise) and median forwarding delays (minutes) per difficulty level (#104).
+LEVEL_SPLIT_CAP_PAISE = {
+    1: 5_000_000,  # ₹50,000
+    2: 2_000_000,  # ₹20,000
+    3: 1_500_000,  # ₹15,000
+    4: 1_000_000,  # ₹10,000
+    5: 500_000,  # ₹5,000
+}
+LEVEL_SPLIT_MIN_PAISE = {
+    1: 1_000_000,  # ₹10,000
+    2: 1_000_000,  # ₹10,000
+    3: 500_000,  # ₹5,000
+    4: 200_000,  # ₹2,000
+    5: 100_000,  # ₹1,000
+}
+LEVEL_DELAY_MEDIAN_MIN = {1: 10, 2: 60, 3: 240, 4: 720, 5: 2160}
 TOY_RING_COUNT = 3
+
+
+def _split_bounded(
+    total: int, cap: int, rng: np.random.Generator, min_parts: int = 2, floor: int = 500_000
+) -> list[int]:
+    """Split total paise into parts in [floor, cap] when total >= floor."""
+    if total < 100:
+        return []
+    if total <= cap and (min_parts <= 1 or total < 2 * floor):
+        return [total]
+    max_k = max(1, total // floor)
+    k = max(min(min_parts, max_k), (total + cap - 1) // cap)
+    base = (total // k // 100) * 100
+    parts = [base] * k
+    rem = total - base * k
+    idx = 0
+    while rem >= 100:
+        if parts[idx] + 100 <= cap:
+            parts[idx] += 100
+            rem -= 100
+        idx = (idx + 1) % k
+    if rem:
+        for i in range(k):
+            if parts[i] + rem <= cap:
+                parts[i] += rem
+                break
+    part_floor = min(floor, min(parts))
+    # Jitter pairs within [part_floor, cap] so splits look uneven without tiny fragments.
+    for _ in range(k):
+        i, j = int(rng.integers(0, k)), int(rng.integers(0, k))
+        if i == j:
+            continue
+        room = min(parts[i] - part_floor, cap - parts[j])
+        if room >= 100:
+            shift = int(rng.integers(1, room // 100 + 1)) * 100
+            parts[i] -= shift
+            parts[j] += shift
+    return [p for p in parts if p >= 100]
 
 
 @dataclass(frozen=True)
 class RingSpec:
     ring_id: str
+    scam_type: str
+    start_day: int
+    recruited_us: int
     mule_l1: int
-    mule_l2: tuple[int, int]
+    mule_l2: tuple[int, ...]
     cashout: int
 
 
@@ -33,28 +91,38 @@ class PlannedHop:
     kind: str  # "theft" or "forward"
     ring_idx: int = -1
     follow_mode: str = "full"
+    scam_type: str = "digital_arrest"
 
 
 class GangPlanner:
-    """Recruits fraud rings and schedules victim -> L1 -> L2 -> cash-out chains."""
+    """Recruits multi-bank fraud rings and schedules multi-layer scam chains."""
 
     def __init__(
         self,
         rings: list[RingSpec],
-        victim_candidates: np.ndarray,
+        victim_pools: dict[str, np.ndarray],
+        all_victims: np.ndarray,
         shop_candidates: np.ndarray,
         pop: Population,
+        level: int,
+        days: int,
         start_us: int,
-        end_us: int,
         rng: np.random.Generator,
     ) -> None:
         self.rings = rings
         self._pending: dict[tuple[int, int], list[PlannedHop]] = {}
-        self._victim_candidates = victim_candidates
+        self._victim_of_case: dict[str, int] = {}
+        self._victim_pools = victim_pools
+        self._all_victims = all_victims
         self._shop_candidates = shop_candidates
         self._pop = pop
+        self._level = level
+        self._split_min = LEVEL_SPLIT_MIN_PAISE.get(level, 500_000)
+        self._split_cap = LEVEL_SPLIT_CAP_PAISE.get(level, 1_500_000)
+        self._delay_med = LEVEL_DELAY_MEDIAN_MIN.get(level, 240)
+        self._days = days
         self._start_us = start_us
-        self._end_us = end_us
+        self._end_us = start_us + days * DAY_US
         self._rng = rng
 
     @property
@@ -69,93 +137,163 @@ class GangPlanner:
         days: int,
         start_us: int,
         rng: np.random.Generator,
+        *,
+        level: int = 3,
     ) -> GangPlanner:
         n_reg = pop.n_regular
         pre_opened = pop.opened_at_us[:n_reg] < start_us
-        mule_pool = np.flatnonzero(
+        eligible = np.flatnonzero(
             pre_opened & np.isin(pop.personas[:n_reg], ["student", "salaried"])
         )
-        if len(mule_pool) < TOY_RING_COUNT * MIN_RING_MEMBERS:
-            mule_pool = np.flatnonzero(
+        if len(eligible) < TOY_RING_COUNT * 4:
+            eligible = np.flatnonzero(
                 pre_opened & np.isin(pop.personas[:n_reg], ["student", "salaried", "elderly"])
             )
 
-        n_rings = min(TOY_RING_COUNT, len(mule_pool) // MIN_RING_MEMBERS)
-        picked = rng.choice(mule_pool, size=n_rings * MIN_RING_MEMBERS, replace=False)
-        ring_set = {int(x) for x in picked}
+        is_toy = n_reg <= 500 or days < 20
+        target_rings = TOY_RING_COUNT if is_toy else max(6, min(80, round(0.0035 * n_reg)))
+        max_possible = len(eligible) // 4
+        n_rings = min(target_rings, max_possible)
+
+        by_bank: dict[str, list[int]] = {}
+        for idx in rng.permutation(eligible):
+            by_bank.setdefault(str(pop.bank_ids[int(idx)]), []).append(int(idx))
+        avail_banks = [b for b, grp in by_bank.items() if grp]
+
+        # Start times: toy spans train, validation, and test; full runs spread across 1-42.
+        if is_toy:
+            if days >= 10:
+                parts = split_days(days)
+                toy_starts = [2, parts["validation"][-1], parts["test"][1]]
+                start_days = [toy_starts[i % len(toy_starts)] for i in range(n_rings)]
+            else:
+                start_days = [1 + (i % min(3, days)) for i in range(n_rings)]
+        else:
+            day_splits = split_days(days)
+            test_start = day_splits["test"][0]
+            late_start = max(test_start, days - 3)
+            n_late = max(1, n_rings // 3)
+            early_days = rng.integers(2, max(3, test_start), size=n_rings - n_late)
+            late_days = rng.integers(test_start, late_start + 1, size=n_late)
+            start_days = [int(d) for d in np.concatenate([early_days, late_days])]
+            rng.shuffle(start_days)
 
         rings: list[RingSpec] = []
+        ring_set: set[int] = set()
         for r_idx in range(n_rings):
-            l1, l2_a, l2_b, co = (int(x) for x in picked[r_idx * 4 : r_idx * 4 + 4])
-            ring_id = f"R{r_idx + 1:03d}"
-            # Recruit Day 1 morning (01:00-08:59) before any campaign fires.
-            recruited_us = start_us + int(rng.integers(1, 9)) * HOUR_US
-            for acc, role in (
-                (l1, "mule_l1"),
-                (l2_a, "mule_l2"),
-                (l2_b, "mule_l2"),
-                (co, "cashout"),
-            ):
-                ledger.assign_role(acc, role, ring_id, recruited_us)
-            rings.append(RingSpec(ring_id, l1, (l2_a, l2_b), co))
+            size = 4 if (is_toy or r_idx % 2 == 0) else 5
+            members: list[int] = []
+            if len(avail_banks) >= 2:
+                bank_order = rng.permutation(avail_banks).tolist()
+                for b in bank_order:
+                    if len(members) == size:
+                        break
+                    if by_bank[b]:
+                        members.append(by_bank[b].pop())
+            # Fill any remaining slots if some banks ran out of eligible accounts.
+            if len(members) < size:
+                for b in list(by_bank):
+                    while by_bank[b] and len(members) < size:
+                        members.append(by_bank[b].pop())
+            avail_banks = [b for b, grp in by_bank.items() if grp]
+            if len(members) < 4:
+                break
 
-        victims = np.array(
-            [
-                int(i)
-                for i in np.flatnonzero(
-                    pre_opened & np.isin(pop.personas[:n_reg], ["salaried", "elderly", "student"])
-                )
-                if int(i) not in ring_set
-            ],
-            dtype=np.int64,
-        )
+            ring_set.update(members)
+            l1 = members[0]
+            co = members[-1]
+            l2s = tuple(members[1:-1])
+            s_day = start_days[r_idx]
+            # Recruit on s_day morning (01:00-08:59) before any campaign fires (10:00+).
+            recruited_us = start_us + (s_day - 1) * DAY_US + int(rng.integers(1, 9)) * HOUR_US
+            ring_id = f"R{r_idx + 1:03d}"
+            ledger.assign_role(l1, "mule_l1", ring_id, recruited_us)
+            for l2 in l2s:
+                ledger.assign_role(l2, "mule_l2", ring_id, recruited_us)
+            ledger.assign_role(co, "cashout", ring_id, recruited_us)
+            scam_type = SCAM_TYPES[r_idx % len(SCAM_TYPES)]
+            rings.append(RingSpec(ring_id, scam_type, s_day, recruited_us, l1, l2s, co))
+
+        victim_pools: dict[str, np.ndarray] = {}
+        for persona in ("student", "salaried", "elderly"):
+            victim_pools[persona] = np.array(
+                [
+                    int(i)
+                    for i in np.flatnonzero(pre_opened & (pop.personas[:n_reg] == persona))
+                    if int(i) not in ring_set
+                ],
+                dtype=np.int64,
+            )
+        all_victims = np.concatenate(list(victim_pools.values()))
         shops = np.concatenate([pop.shopkeeper_idx, pop.merchant_idx])
         planner = cls(
-            rings,
-            victims,
-            shops if len(shops) > 0 else victims,
-            pop,
-            start_us,
-            start_us + days * DAY_US,
-            rng,
+            rings=rings,
+            victim_pools=victim_pools,
+            all_victims=all_victims,
+            shop_candidates=shops if len(shops) > 0 else all_victims,
+            pop=pop,
+            level=level,
+            days=days,
+            start_us=start_us,
+            rng=rng,
         )
-        planner._schedule_campaigns(days)
+        planner._schedule_campaigns(is_toy)
         return planner
 
-    def _schedule_campaigns(self, days: int) -> None:
-        if not self.rings or len(self._victim_candidates) == 0:
+    def _schedule_campaigns(self, is_toy: bool) -> None:
+        if not self.rings or len(self._all_victims) == 0:
             return
-        if days >= 10:
-            day_splits = split_days(days)
-            campaign_days = [2, day_splits["validation"][-1], day_splits["test"][1]]
-        else:
-            campaign_days = [min(days, 1 + i) for i in range(min(days, 3))]
+        day_splits = split_days(self._days) if self._days >= 10 else None
         case_num = 1
-        for c_idx, day in enumerate(campaign_days):
-            for r_idx, ring in enumerate(self.rings):
-                hour = 10 + (r_idx * 2 + c_idx) % 8
-                ts_us = (
-                    self._start_us
-                    + (day - 1) * DAY_US
-                    + hour * HOUR_US
-                    + int(self._rng.integers(60, 1800)) * 1_000_000
+
+        for r_idx, ring in enumerate(self.rings):
+            if is_toy and day_splits is not None:
+                toy_days = (2, day_splits["validation"][-1], day_splits["test"][1])
+                c_days = [d for d in toy_days if d >= ring.start_day]
+            else:
+                n_cases = 2 if ring.start_day >= self._days - 5 else 3
+                c_days = sorted(
+                    {
+                        min(self._days, ring.start_day + int(self._rng.integers(0, 4)) * i)
+                        for i in range(n_cases)
+                    }
                 )
-                amt = int(self._rng.integers(15_000, 40_001)) * 100
-                mode = "hold_some" if c_idx == len(campaign_days) - 1 else "full"
-                self._add_event(
-                    PlannedHop(
-                        ts_us,
-                        f"S{case_num:04d}",
-                        -1,
-                        ring.mule_l1,
-                        amt,
-                        "P2P",
-                        "theft",
-                        r_idx,
-                        mode,
-                    )
-                )
+
+            for c_idx, day in enumerate(c_days):
+                case_id = f"S{case_num:04d}"
                 case_num += 1
+                mode = "hold_some" if c_idx == len(c_days) - 1 else "full"
+                if ring.scam_type == "digital_arrest":
+                    n_pay, lo, hi = int(self._rng.integers(1, 4)), 5_000_000, 20_000_000
+                elif ring.scam_type == "investment":
+                    n_pay, lo, hi = int(self._rng.integers(2, 5)), 1_000_000, 12_000_000
+                else:
+                    n_pay, lo, hi = int(self._rng.integers(2, 5)), 200_000, 2_500_000
+
+                for p_i in range(n_pay):
+                    p_day = min(self._days, day + (p_i if ring.scam_type == "investment" else 0))
+                    hour = 10 + (r_idx * 2 + c_idx + p_i) % 9
+                    ts_us = (
+                        self._start_us
+                        + (p_day - 1) * DAY_US
+                        + hour * HOUR_US
+                        + int(self._rng.integers(60, 3200)) * 1_000_000
+                    )
+                    amt = int(self._rng.integers(lo // 100, hi // 100 + 1)) * 100
+                    self._add_event(
+                        PlannedHop(
+                            ts_us,
+                            case_id,
+                            -1,
+                            ring.mule_l1,
+                            amt,
+                            "P2P",
+                            "theft",
+                            r_idx,
+                            mode,
+                            ring.scam_type,
+                        )
+                    )
 
     def _add_event(self, hop: PlannedHop) -> None:
         if hop.ts_us >= self._end_us:
@@ -170,51 +308,125 @@ class GangPlanner:
     def pop_hour_events(self, day: int, hour: int) -> list[PlannedHop]:
         return self._pending.pop((day, hour), [])
 
-    def pick_victim(self, clean_balances: np.ndarray, min_needed: int) -> int | None:
-        cands = self._victim_candidates
-        if len(cands) == 0:
-            return None
-        eligible = cands[clean_balances[cands] >= min_needed]
-        if len(eligible) > 0:
-            return int(self._rng.choice(eligible))
-        best = int(cands[int(np.argmax(clean_balances[cands]))])
-        return best if clean_balances[best] >= 100 else None
+    def pick_victim(
+        self,
+        clean_balances: np.ndarray,
+        min_needed: int,
+        *,
+        scam_type: str = "digital_arrest",
+        case_id: str = "",
+    ) -> int | None:
+        if case_id and case_id in self._victim_of_case:
+            victim = self._victim_of_case[case_id]
+            return victim if clean_balances[victim] >= min_needed else None
+
+        roll = float(self._rng.random())
+        if scam_type == "digital_arrest":
+            preferred = "elderly" if roll < 0.85 else "salaried"
+        elif scam_type == "investment":
+            preferred = "salaried" if roll < 0.85 else "elderly"
+        else:
+            preferred = "student" if roll < 0.55 else "salaried"
+
+        chosen: int | None = None
+        for pool in (
+            self._victim_pools.get(preferred, np.array([], dtype=np.int64)),
+            self._all_victims,
+        ):
+            if len(pool) == 0:
+                continue
+            eligible = pool[clean_balances[pool] >= min_needed]
+            if len(eligible) > 0:
+                chosen = int(self._rng.choice(eligible))
+                break
+        if chosen is None and len(self._all_victims) > 0:
+            best = int(self._all_victims[int(np.argmax(clean_balances[self._all_victims]))])
+            if clean_balances[best] >= 100:
+                chosen = best
+        if chosen is not None and case_id:
+            self._victim_of_case[case_id] = chosen
+        return chosen
+
+    def _hop_delay_us(self, fast: bool = False) -> int:
+        med = (
+            min(self._delay_med, 60)
+            if fast
+            else min(self._delay_med, 240 if self._days <= 14 else self._delay_med)
+        )
+        mins = float(
+            np.clip(np.exp(self._rng.normal(np.log(max(5, med)), 0.55)), 5.0, max(30.0, med * 2.5))
+        )
+        return int(round(mins * 60)) * 1_000_000
 
     def enqueue_followup(self, theft: PlannedHop, actual_amt: int) -> None:
-        """Schedule L1 -> L2 -> cashout -> CASH_* / shop P2M using the actual stolen amount."""
+        """Schedule bounded multi-hop layering: L1 -> L2(s) -> cashout -> CASH_* / shop P2M."""
         if actual_amt < 1_000:
             return
         ring = self.rings[theft.ring_idx]
         fwd = actual_amt if theft.follow_mode == "full" else (actual_amt * 80 // 100 // 100) * 100
-        part_a = (fwd * 55 // 100 // 100) * 100
-        for idx, (l2, part) in enumerate(
-            ((ring.mule_l2[0], part_a), (ring.mule_l2[1], fwd - part_a))
-        ):
-            if part < 100:
-                continue
-            t_l2 = theft.ts_us + int(self._rng.integers(5, 25)) * 60_000_000
+        l1_splits = _split_bounded(
+            fwd,
+            self._split_cap,
+            self._rng,
+            min_parts=max(2, len(ring.mule_l2)),
+            floor=self._split_min,
+        )
+        t_cur = theft.ts_us
+
+        for idx, part in enumerate(l1_splits):
+            l2 = ring.mule_l2[idx % len(ring.mule_l2)]
+            t_l2 = t_cur + self._hop_delay_us(fast=(self._days <= 14))
             self._add_event(
                 PlannedHop(t_l2, theft.case_id, ring.mule_l1, l2, part, "P2P", "forward")
             )
-            if theft.follow_mode == "hold_some" and idx == 1:
+            if theft.follow_mode == "hold_some" and idx == len(l1_splits) - 1:
                 continue
-            if idx == 0:
-                to_co = (part * 85 // 100 // 100) * 100
-                t_co = t_l2 + int(self._rng.integers(10, 40)) * 60_000_000
+
+            # Optional second L2 hop on multi-L2 rings before cashout/shop spend.
+            cur_holder = l2
+            t_holder = t_l2
+            if len(ring.mule_l2) >= 2 and idx % 3 == 0:
+                next_l2 = ring.mule_l2[(idx + 1) % len(ring.mule_l2)]
+                t_holder = t_holder + self._hop_delay_us(fast=True)
                 self._add_event(
-                    PlannedHop(t_co, theft.case_id, l2, ring.cashout, to_co, "P2P", "forward")
+                    PlannedHop(t_holder, theft.case_id, cur_holder, next_l2, part, "P2P", "forward")
                 )
-                sink = self._pop.cash_sink_idx[str(self._pop.bank_ids[ring.cashout])]
-                t_atm = t_co + int(self._rng.integers(10, 45)) * 60_000_000
-                self._add_event(
-                    PlannedHop(
-                        t_atm, theft.case_id, ring.cashout, sink, to_co, "ATM_CASHOUT", "forward"
+                cur_holder = next_l2
+
+            if idx % 2 == 0:
+                for chunk in _split_bounded(
+                    part, self._split_cap, self._rng, min_parts=1, floor=self._split_min
+                ):
+                    t_co = t_holder + self._hop_delay_us(fast=True)
+                    self._add_event(
+                        PlannedHop(
+                            t_co, theft.case_id, cur_holder, ring.cashout, chunk, "P2P", "forward"
+                        )
                     )
-                )
+                    sink = self._pop.cash_sink_idx[str(self._pop.bank_ids[ring.cashout])]
+                    t_atm = t_co + self._hop_delay_us(fast=True)
+                    self._add_event(
+                        PlannedHop(
+                            t_atm,
+                            theft.case_id,
+                            ring.cashout,
+                            sink,
+                            chunk,
+                            "ATM_CASHOUT",
+                            "forward",
+                        )
+                    )
             else:
                 shop = int(self._rng.choice(self._shop_candidates))
-                spend = (part * 70 // 100 // 100) * 100
-                t_shop = t_l2 + int(self._rng.integers(15, 55)) * 60_000_000
-                self._add_event(
-                    PlannedHop(t_shop, theft.case_id, l2, shop, spend, "P2M", "forward")
+                spend = (
+                    part
+                    if part <= self._split_min
+                    else max(self._split_min, (part * 80 // 100 // 100) * 100)
                 )
+                for chunk in _split_bounded(
+                    spend, self._split_cap, self._rng, min_parts=1, floor=self._split_min
+                ):
+                    t_shop = t_holder + self._hop_delay_us(fast=True)
+                    self._add_event(
+                        PlannedHop(t_shop, theft.case_id, cur_holder, shop, chunk, "P2M", "forward")
+                    )
