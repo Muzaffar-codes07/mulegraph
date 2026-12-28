@@ -2,7 +2,7 @@
 Chapter 6 and the references and appendices, Bhanu's diagrams in chapter 4, and Bhanu's parts of chapters 2 and 5.
 - Section order and numbers may change when the college template arrives (#45).
 - Every number comes from a file in `results/` or from CI. Until it exists, the draft leaves a gap, not a guess.
-- Diagram numbers (D4, D5, ...) refer to `docs/11-engineering-diagrams.md`. Saharsha draws the architecture, DFD, ER and deployment diagrams in chapter 4.
+- Saharsha draws the architecture, DFD, ER and deployment diagrams in chapter 4.
 
 ## Chapter 2: Literature survey, Bhanu's part
 Muzaffar covers GNNs and AMLworld. Saharsha covers UPI fraud, NPCI and RBI.
@@ -18,13 +18,13 @@ Muzaffar covers GNNs and AMLworld. Saharsha covers UPI fraud, NPCI and RBI.
 Saharsha covers architecture, DFD, ER and deployment. Each section has the diagram and a short reading of it.
 | Section | What it says |
 | --- | --- |
-| 4.x Use case diagram (D4) | The investigator and the admin, and what each can do: view alerts, open an account, freeze or mark a false alarm, trace a complaint, view results, switch level. |
-| 4.x Class diagram (D5) | The main classes, such as the model interface, the three scorers, the queue and the trace engine, and how they relate. |
-| 4.x Sequence: triage and freeze (D7) | An investigator opens an alert, reads the reasons and freezes the account, with the audit entry written. |
-| 4.x Sequence: trace a complaint (D8) | A complaint goes to the trace engine and comes back as a Sankey and a freeze list. |
-| 4.x Activity: money tracing (D12) | The steps of the trace, from the complaint to the freeze list, including the hop and time limits. |
-| 4.x State diagram | The life of a case: NEW, FROZEN, FALSE and reopened. Taken from `docs/05-flows.md`. |
-| 4.x User flow (D14) | How an investigator moves between screens, from login to results. |
+| 4.x Use case diagram | The investigator and the admin, and what each can do: view alerts, open an account, freeze or mark a false alarm, trace a complaint, view results, switch level. |
+| 4.x Class diagram | The main classes, such as the model interface, the three scorers, the queue and the trace engine, and how they relate. |
+| 4.x Sequence: triage and freeze | An investigator opens an alert, reads the reasons and freezes the account, with the audit entry written. |
+| 4.x Sequence: trace a complaint | A complaint goes to the trace engine and comes back as a Sankey and a freeze list. |
+| 4.x Activity: money tracing | The steps of the trace, from the complaint to the freeze list, including the hop and time limits. |
+| 4.x State diagram | The life of a case: NEW, FROZEN, FALSE and reopened. Taken from #106 ("Case status"). |
+| 4.x User flow | How an investigator moves between screens, from login to results. |
 
 ## Chapter 5: Implementation, Bhanu's part
 Muzaffar covers features, model, queue and tracing. Saharsha covers the simulator, API and replay.
@@ -38,13 +38,13 @@ Muzaffar covers features, model, queue and tracing. Saharsha covers the simulato
 | The rules baseline | The simple checks (R1 to R4) a bank would use, and how their thresholds were set on validation days. |
 | The per-account XGBoost baseline | The same learner as MuleGraph without the graph, tuned as hard as MuleGraph. |
 | Plain-sentence reasons | How the top five factors become sentences, and how percentages above 100 and negative factors are handled. |
-| What went wrong first | One or two bugs found while building the screens or baselines, taken from `docs/report-notes/bhanu.md`. |
+| What went wrong first | One or two bugs found while building the screens or baselines, taken from my report notes. |
 
 ## Chapter 6: Testing (about 6 pages)
 | Section | What it says | Numbers from |
 | --- | --- | --- |
 | 6.1 What must never be wrong | Money adds up, models never see the answer key, and the demo runs with the network off. Every test is built around these. | none |
-| 6.2 Test levels | Unit, property, leakage, model sanity, API, frontend, end to end, performance and demo rehearsal, with the tool and when each runs. | `docs/09-test-plan.md` |
+| 6.2 Test levels | Unit, property, leakage, model sanity, API, frontend, end to end, performance and demo rehearsal, with the tool and when each runs. | #105 |
 | 6.3 Simulator and data tests | Schema, non-negative balances, conserved stolen money, mule counts and complaint timing, for any seed and level. | CI |
 | 6.4 Leakage and fairness tests | No module outside the allowed ones reads ground truth, features use no future data, and no ring is in both train and test. | CI |
 | 6.5 Model and tracing tests | Beats random on toy data, scores are complete, hand-worked FIFO and proportional cases match, and a trace uses only payments before the report. | CI |
@@ -59,6 +59,6 @@ Muzaffar covers features, model, queue and tracing. Saharsha covers the simulato
 | Section | What it says |
 | --- | --- |
 | References | Every citation from all chapters in one style, collected from each person's notes. |
-| Appendix A: data formats | The file formats, database tables and API shapes, from `docs/06-protocol-and-data.md`. |
+| Appendix A: data formats | The file formats, database tables and API shapes, from #103. |
 | Appendix B: test list | The full list of tests and the requirement each one checks. |
 | Appendix C: screens | Screenshots of each page with a line on what it is for. |
