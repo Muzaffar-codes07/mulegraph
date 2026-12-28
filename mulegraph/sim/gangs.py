@@ -436,12 +436,17 @@ class GangPlanner:
             if theft.follow_mode == "full"
             else (actual_amt * hold_ratio // 100 // 100) * 100
         )
-        split_floor = min(self._split_min, 100_000) if theft.scam_type == "job" else self._split_min
+        min_l1_parts = max(2, len(ring.mule_l2))
+        split_floor = (
+            self._split_min
+            if (theft.scam_type != "job" or fwd // self._split_min >= min_l1_parts)
+            else min(self._split_min, 100_000)
+        )
         l1_splits = _split_bounded(
             fwd,
             self._split_cap,
             self._rng,
-            min_parts=max(2, len(ring.mule_l2)),
+            min_parts=min_l1_parts,
             floor=split_floor,
         )
         t_cur = theft.ts_us
@@ -473,9 +478,10 @@ class GangPlanner:
             to_cashout = (
                 True if idx == 0 else (False if idx == 1 else float(self._rng.random()) < 0.55)
             )
+            part_floor = self._split_min if part >= self._split_min else split_floor
             if to_cashout:
                 for chunk in _split_bounded(
-                    part, self._split_cap, self._rng, min_parts=1, floor=split_floor
+                    part, self._split_cap, self._rng, min_parts=1, floor=part_floor
                 ):
                     t_co = t_holder + self._hop_delay_us(fast=True)
                     self._add_event(
@@ -501,11 +507,11 @@ class GangPlanner:
                 spend_pct = int(self._rng.integers(68, 98))
                 spend = (
                     part
-                    if part <= split_floor
-                    else max(split_floor, (part * spend_pct // 100 // 100) * 100)
+                    if part <= part_floor
+                    else max(part_floor, (part * spend_pct // 100 // 100) * 100)
                 )
                 for chunk in _split_bounded(
-                    spend, self._split_cap, self._rng, min_parts=1, floor=split_floor
+                    spend, self._split_cap, self._rng, min_parts=1, floor=part_floor
                 ):
                     t_shop = t_holder + self._hop_delay_us(fast=True)
                     self._add_event(

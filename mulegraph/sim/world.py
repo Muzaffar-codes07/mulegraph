@@ -162,7 +162,7 @@ class World:
         mule_set = set(planner.mule_sources)
         cash_sink_set = set(pop.cash_sink_idx.values())
 
-        # ~3% of pre-opened normal student/shopkeeper accounts stay silent for 20+ days
+        # ~3% of pre-opened normal personal/shopkeeper accounts stay silent for 20+ days
         # before becoming active, so long dormancy alone does not mark mules (#153).
         silent_until_us: dict[int, int] = {}
         if cfg.days >= 25:
@@ -171,7 +171,7 @@ class World:
                 for i in range(n_reg)
                 if ledger.roles[i] == "normal"
                 and pop.opened_at_us[i] < start_us
-                and str(pop.personas[i]) in ("student", "shopkeeper")
+                and str(pop.personas[i]) in ("student", "shopkeeper", "salaried", "elderly")
             ]
             n_silent = min(len(silent_cands), max(1, round(0.03 * len(silent_cands))))
             if n_silent > 0:
@@ -180,8 +180,9 @@ class World:
                     wake_day = int(rng.integers(21, max(22, hi_day + 1)))
                     silent_until_us[int(idx)] = start_us + (wake_day - 1) * DAY_US
 
-        # ~6% of innocent students have a busy 7-day spending week (fest, travel, exam fees).
-        student_busy_events: dict[tuple[int, int], list[tuple[int, int]]] = {}
+        # ~6% of innocent students have a busy 7-day spending week (fest, travel, exam fees),
+        # funded by a parent transfer at the start of the week so they match student mules (#153).
+        student_busy_events: dict[tuple[int, int], list[tuple[int, int, str]]] = {}
         innocent_students = [
             int(i)
             for i in pop.student_idx
@@ -192,12 +193,26 @@ class World:
             for stu in rng.choice(innocent_students, size=n_busy, replace=False):
                 stu_i = int(stu)
                 b_start = int(rng.integers(2, max(3, cfg.days - 5)))
+                parent = pop.family_parent.get(stu_i)
+                if parent is not None:
+                    top_ts = (
+                        start_us
+                        + (b_start - 1) * DAY_US
+                        + 9 * HOUR_US
+                        + int(rng.integers(60, 3540)) * 1_000_000
+                    )
+                    if top_ts < end_us:
+                        student_busy_events.setdefault((b_start, 9), []).append(
+                            (top_ts, stu_i, "topup")
+                        )
                 for d in range(b_start, min(cfg.days + 1, b_start + 7)):
                     day_base = start_us + (d - 1) * DAY_US
-                    for hour in (13, 18):
+                    for hour in (11, 14, 17, 20):
                         ts_us = day_base + hour * HOUR_US + int(rng.integers(60, 3540)) * 1_000_000
                         if ts_us < end_us:
-                            student_busy_events.setdefault((d, hour), []).append((ts_us, stu_i))
+                            student_busy_events.setdefault((d, hour), []).append(
+                                (ts_us, stu_i, "spend")
+                            )
         for bucket in student_busy_events.values():
             bucket.sort(key=lambda item: item[0])
         p_txn: list[int] = []
@@ -377,7 +392,7 @@ class World:
                     cur_hour: int = hour,
                     cur_habits: list[tuple[int, int, int, int, str]] = habit_events,
                     cur_spends: list[tuple[int, int, int]] = spend_events,
-                    cur_busy: list[tuple[int, int]] = busy_events,
+                    cur_busy: list[tuple[int, int, str]] = busy_events,
                     cur_looks: list[LookalikeEvent] = look_events,
                 ) -> None:
                     nonlocal h_idx, d_idx, b_idx, g_idx, l_idx, gang_events
@@ -414,14 +429,24 @@ class World:
                             exec_pre_spend(*cur_spends[d_idx])
                             d_idx += 1
                         elif b_ts is not None and b_ts == nxt:
-                            b_ts_ev, stu = cur_busy[b_idx]
-                            b_amt = int(rng.integers(200, 601)) * 100
-                            if float(rng.random()) < 0.6:
-                                b_dst = int(pop.p2m_contacts[stu, int(rng.integers(0, n_p2m_cols))])
-                                exec_payment(b_ts_ev, stu, b_dst, b_amt, "P2M")
+                            b_ts_ev, stu, kind = cur_busy[b_idx]
+                            if kind == "topup":
+                                parent = pop.family_parent.get(stu)
+                                if parent is not None:
+                                    t_amt = int(rng.integers(50, 121)) * 10_000
+                                    exec_payment(b_ts_ev, parent, stu, t_amt, "P2P")
                             else:
-                                b_dst = int(pop.p2p_contacts[stu, int(rng.integers(0, n_p2p_cols))])
-                                exec_payment(b_ts_ev, stu, b_dst, b_amt, "P2P")
+                                b_amt = int(rng.integers(250, 601)) * 100
+                                if float(rng.random()) < 0.6:
+                                    b_dst = int(
+                                        pop.p2m_contacts[stu, int(rng.integers(0, n_p2m_cols))]
+                                    )
+                                    exec_payment(b_ts_ev, stu, b_dst, b_amt, "P2M")
+                                else:
+                                    b_dst = int(
+                                        pop.p2p_contacts[stu, int(rng.integers(0, n_p2p_cols))]
+                                    )
+                                    exec_payment(b_ts_ev, stu, b_dst, b_amt, "P2P")
                             b_idx += 1
                         elif l_ts is not None and l_ts == nxt:
                             ev = cur_looks[l_idx]

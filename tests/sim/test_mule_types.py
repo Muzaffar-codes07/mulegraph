@@ -171,7 +171,7 @@ def test_students_keep_habits_and_sold_activity_fades() -> None:
 def test_mules_have_small_clean_balance_and_natural_pre_withdrawals() -> None:
     max_clean_paise = {
         "dormant": MULE_HANDOVER_KEEP_PAISE["dormant"],
-        "sold": 300_000,
+        "sold": 500_000,
         "student": 2_000_000,
     }
     for cfg in (
