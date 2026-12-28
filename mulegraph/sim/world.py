@@ -121,18 +121,26 @@ class World:
             for idx, src in planner.mule_sources.items()
             if src == "sold"
         }
-        handover_drains: dict[tuple[int, int], list[tuple[int, int, int]]] = {}
+        pre_spend_events: dict[tuple[int, int], list[tuple[int, int, int]]] = {}
+        end_us = start_us + cfg.days * DAY_US
         for idx, src in planner.mule_sources.items():
             if src == "dormant":
                 continue
-            drain_ts = planner.mule_recruited_us[idx] - 500_000
-            if drain_ts >= start_us:
-                off = drain_ts - start_us
-                key = (int(off // DAY_US) + 1, int((off % DAY_US) // HOUR_US))
-                handover_drains.setdefault(key, []).append(
-                    (drain_ts, idx, MULE_HANDOVER_KEEP_PAISE[src])
-                )
-        for bucket in handover_drains.values():
+            rec_us = planner.mule_recruited_us[idx]
+            win_start = max(start_us, int(pop.opened_at_us[idx]), rec_us - 12 * DAY_US)
+            win_end = rec_us - HOUR_US
+            if win_end <= win_start:
+                continue
+            keep_target = MULE_HANDOVER_KEEP_PAISE[src]
+            first_day = int((win_start - start_us) // DAY_US) + 1
+            last_day = int((win_end - start_us) // DAY_US) + 1
+            for d in range(first_day, last_day + 1):
+                day_base = start_us + (d - 1) * DAY_US
+                for hour in (9, 11, 13, 15, 17, 19, 21):
+                    ts_us = day_base + hour * HOUR_US + int(rng.integers(60, 3540)) * 1_000_000
+                    if win_start <= ts_us <= win_end and ts_us < end_us:
+                        pre_spend_events.setdefault((d, hour), []).append((ts_us, idx, keep_target))
+        for bucket in pre_spend_events.values():
             bucket.sort(key=lambda item: item[0])
 
         n_mules = sum(1 for r in ledger.roles if r in ("mule_l1", "mule_l2", "cashout"))
@@ -186,16 +194,30 @@ class World:
             record_txn(ts_us, src, dst, amt, ch)
             ledger.record_clean_payment()
 
-        def exec_handover_drain(ts_us: int, acc: int, keep_paise: int) -> None:
+        def exec_pre_spend(ts_us: int, acc: int, keep_paise: int) -> None:
             if ts_us < pop.opened_at_us[acc]:
                 return
             clean = int(balances[acc]) - ledger.tainted_total(acc)
-            amt = (clean - keep_paise) // 100 * 100
-            if amt < 100:
+            excess = clean - keep_paise
+            if excess < int(min_amt[acc]):
                 return
-            sink = pop.cash_sink_idx[str(pop.bank_ids[acc])]
-            record_txn(ts_us, acc, sink, amt, "ATM_CASHOUT")
-            ledger.record_clean_payment()
+            persona_hi = min(PERSONA_SPEND_PAISE[str(pop.personas[acc])][1], 500_000)
+            lo_draw = max(int(min_amt[acc]), persona_hi // 2)
+            raw_amt = int(rng.integers(lo_draw // 100, persona_hi // 100 + 1)) * 100
+            amt = min(raw_amt, (excess // 100) * 100, persona_hi)
+            if amt < int(min_amt[acc]):
+                return
+            roll = float(rng.random())
+            if roll < 0.35:
+                dst = pop.cash_sink_idx[str(pop.bank_ids[acc])]
+                ch = "ATM_CASHOUT"
+            elif roll < 0.70:
+                dst = int(pop.p2m_contacts[acc, int(rng.integers(0, pop.p2m_contacts.shape[1]))])
+                ch = "P2M"
+            else:
+                dst = int(pop.p2p_contacts[acc, int(rng.integers(0, pop.p2p_contacts.shape[1]))])
+                ch = "P2P"
+            exec_payment(ts_us, acc, dst, amt, ch)
 
         def exec_gang_hop(hop: PlannedHop) -> None:
             if hop.kind == "theft":
@@ -241,6 +263,27 @@ class World:
         n_p2p_cols = pop.p2p_contacts.shape[1]
         n_p2m_cols = pop.p2m_contacts.shape[1]
 
+        def _allows_habit(ev: tuple[int, int, int, int, str]) -> bool:
+            ev_ts, src, dst, _amt, ch = ev
+            if src in dormant_mules or dst in dormant_mules:
+                return False
+            if src in sold_recruited and ev_ts >= sold_recruited[src]:
+                return False
+            if dst in sold_recruited and ev_ts >= sold_recruited[dst]:
+                return False
+            # Skip lump-sum inflows (salary/pension/pocket money) too close to recruitment
+            # or when a student mule already holds enough clean money, so balances stay
+            # small without oversized pre-recruitment withdrawals.
+            rec_us = planner.mule_recruited_us.get(dst)
+            if rec_us is not None and ch in ("SALARY", "PENSION", "P2P"):
+                src_type = planner.mule_sources.get(dst)
+                lead = 12 * DAY_US if src_type == "student" else 6 * DAY_US
+                if 0 <= rec_us - ev_ts < lead:
+                    return False
+                if src_type == "student" and ev_ts < rec_us and balances[dst] >= 200_000:
+                    return False
+            return True
+
         for day in range(1, cfg.days + 1):
             day_start, _day_end = day_bounds(day, n_days=cfg.days)
             day_start_us = _ts_to_us(day_start)
@@ -248,15 +291,8 @@ class World:
             for hour in range(24):
                 h_start_us = day_start_us + hour * HOUR_US
                 raw_habits = scheduled_habit_events_for_hour(day, hour, h_start_us, pop, rng)
-                habit_events = [
-                    ev
-                    for ev in raw_habits
-                    if ev[1] not in dormant_mules
-                    and ev[2] not in dormant_mules
-                    and not (ev[1] in sold_recruited and ev[0] >= sold_recruited[ev[1]])
-                    and not (ev[2] in sold_recruited and ev[0] >= sold_recruited[ev[2]])
-                ]
-                drain_events = handover_drains.pop((day, hour), [])
+                habit_events = [ev for ev in raw_habits if _allows_habit(ev)]
+                spend_events = pre_spend_events.pop((day, hour), [])
                 gang_events = planner.pop_hour_events(day, hour)
                 look_events: list[LookalikeEvent] = lookalikes.pop_hour_events(day, hour)
                 h_idx = 0
@@ -269,16 +305,16 @@ class World:
                     cur_day: int = day,
                     cur_hour: int = hour,
                     cur_habits: list[tuple[int, int, int, int, str]] = habit_events,
-                    cur_drains: list[tuple[int, int, int]] = drain_events,
+                    cur_spends: list[tuple[int, int, int]] = spend_events,
                     cur_looks: list[LookalikeEvent] = look_events,
                 ) -> None:
                     nonlocal h_idx, d_idx, g_idx, l_idx, gang_events
                     cur_len = len(cur_habits)
-                    drain_len = len(cur_drains)
+                    spend_len = len(cur_spends)
                     look_len = len(cur_looks)
                     while True:
                         h_ts = cur_habits[h_idx][0] if h_idx < cur_len else None
-                        d_ts = cur_drains[d_idx][0] if d_idx < drain_len else None
+                        d_ts = cur_spends[d_idx][0] if d_idx < spend_len else None
                         g_ts = gang_events[g_idx].ts_us if g_idx < len(gang_events) else None
                         l_ts = cur_looks[l_idx].ts_us if l_idx < look_len else None
                         candidates = [
@@ -299,7 +335,7 @@ class World:
                                 )
                                 g_idx = 0
                         elif d_ts is not None and d_ts == nxt:
-                            exec_handover_drain(*cur_drains[d_idx])
+                            exec_pre_spend(*cur_spends[d_idx])
                             d_idx += 1
                         elif l_ts is not None and l_ts == nxt:
                             ev = cur_looks[l_idx]
