@@ -1,6 +1,7 @@
 """python -m mulegraph.score --level 3 --seed 42
 
-Scores the test days with a trained model and writes scores.parquet beside the dataset.
+Scores the test days with a trained model. Writes scores.parquet, and explanations.parquet with
+the reasons for the alerts, beside the dataset.
 Train the model first, with python -m mulegraph.models train.
 """
 

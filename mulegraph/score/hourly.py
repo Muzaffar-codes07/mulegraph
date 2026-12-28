@@ -1,4 +1,4 @@
-"""Score every account at every hour of the test days.
+"""Score every account at every hour of the test days, and keep the reasons for the alerts.
 
 It never reads the ground truth: each model gets a Checkpoint without labels.
 """
@@ -14,12 +14,16 @@ from mulegraph.days import DAY_1, day_bounds
 from mulegraph.eval.split import split_days
 from mulegraph.features import account_features
 from mulegraph.features.graph import snapshot
-from mulegraph.io import SCORES, read_dataset
+from mulegraph.io import EXPLANATIONS, SCORES, read_dataset, write_table
 from mulegraph.models.base import BaseScorer, Checkpoint
+from mulegraph.score.reasons import QueueReasons
 
 
 def write_scores(folder: Path, scorers: Sequence[BaseScorer], run_id: str) -> Path:
-    """Write scores.parquet into a dataset folder. The file also stores run_id."""
+    """Write scores.parquet and explanations.parquet into a dataset folder.
+
+    The scores file also stores run_id. If something fails, both old files stay.
+    """
     data = read_dataset(folder)
     start, end = pd.Timestamp(data.meta.start_ts), pd.Timestamp(data.meta.end_ts)
     if start != DAY_1:
@@ -30,6 +34,7 @@ def write_scores(folder: Path, scorers: Sequence[BaseScorer], run_id: str) -> Pa
     # A full dataset is about 7 million rows per model, so write each hour instead of holding all.
     path = folder / SCORES.filename
     unfinished = path.with_suffix(".tmp")
+    reasons = [QueueReasons(scorer) for scorer in scorers]
     schema = SCORES.schema.with_metadata({"run_id": run_id})
     with pq.ParquetWriter(unfinished, schema) as file:
         for ts in _test_hours((end - start).days):
@@ -38,8 +43,12 @@ def write_scores(folder: Path, scorers: Sequence[BaseScorer], run_id: str) -> Pa
                 account_features(payments, data.accounts, ts),
                 snapshot(payments, data.accounts, ts),
             )
-            rows = pd.concat([_rows(scorer, cp) for scorer in scorers])
-            file.write_table(pa.Table.from_pandas(rows, schema=schema, preserve_index=False))
+            for model in reasons:
+                rows = _rows(model.scorer, cp)
+                file.write_table(pa.Table.from_pandas(rows, schema=schema, preserve_index=False))
+                model.add(cp, rows)
+    found = pd.concat([table for model in reasons for table in model.found])
+    write_table(found, folder, EXPLANATIONS)
     return unfinished.replace(path)
 
 

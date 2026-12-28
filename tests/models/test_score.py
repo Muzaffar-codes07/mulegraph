@@ -14,6 +14,7 @@ from mulegraph.eval.data import LabelledData
 from mulegraph.models import __main__ as training
 from mulegraph.models.graphsage import load_settings
 from mulegraph.models.hybrid import MuleGraphScorer
+from mulegraph.models.rules import RulesScorer
 from mulegraph.score import __main__ as command
 from mulegraph.score.hourly import write_scores
 from mulegraph.truth import ACCOUNTS_TRUTH
@@ -22,7 +23,7 @@ from mulegraph.truth import ACCOUNTS_TRUTH
 TEST_HOURS = pd.date_range(DAY_1 + pd.Timedelta(days=8), periods=97, freq="h")[1:]
 
 
-class Newest:
+class Newest(RulesScorer):
     """Gives newer accounts a higher score. It remembers which hours it was asked for."""
 
     def __init__(self, name: str):
@@ -85,8 +86,10 @@ def test_the_file_says_which_run_made_it(folder):
     ],
     ids=["missing account", "other order", "empty score", "above 1", "below 0"],
 )
-def test_bad_scores_are_refused_and_the_old_file_stays(folder, monkeypatch, spoil):
-    (folder / "scores.parquet").write_bytes(b"old")
+def test_bad_scores_are_refused_and_the_old_files_stay(folder, monkeypatch, spoil):
+    old = [folder / "scores.parquet", folder / "explanations.parquet"]
+    for path in old:
+        path.write_bytes(b"old")
     model = Newest("rules")
     good = model.score
 
@@ -96,7 +99,7 @@ def test_bad_scores_are_refused_and_the_old_file_stays(folder, monkeypatch, spoi
     monkeypatch.setattr(model, "score", bad_in_the_end)
     with pytest.raises(ValueError, match="rules.*2026-06-13"):
         write_scores(folder, [model], run_id="new")
-    assert (folder / "scores.parquet").read_bytes() == b"old"
+    assert [path.read_bytes() for path in old] == [b"old", b"old"]
 
 
 @pytest.fixture
