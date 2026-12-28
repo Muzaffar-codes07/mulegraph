@@ -13,10 +13,11 @@ from mulegraph import io
 from mulegraph.days import day_bounds
 from mulegraph.sim.complaints import build_complaints
 from mulegraph.sim.config import SimConfig
-from mulegraph.sim.gangs import GangPlanner, PlannedHop
+from mulegraph.sim.gangs import MULE_HANDOVER_KEEP_PAISE, GangPlanner, PlannedHop
 from mulegraph.sim.ledger import TaintLedger
 from mulegraph.sim.lookalikes import LookalikeEvent, LookalikePlanner
 from mulegraph.sim.personas import (
+    DAY_US,
     HOUR_US,
     HOUR_WEIGHTS,
     PERSONA_SPEND_PAISE,
@@ -25,6 +26,9 @@ from mulegraph.sim.personas import (
     scheduled_habit_events_for_hour,
 )
 from mulegraph.truth import Truth, write_truth
+
+# Share of normal persona activity kept after recruitment by difficulty level (#104 / #153).
+CAMOUFLAGE_LEVEL = {1: 0.0, 2: 0.25, 3: 0.50, 4: 0.75, 5: 1.00}
 
 
 def _ts_to_us(ts: pd.Timestamp) -> int:
@@ -83,16 +87,6 @@ class World:
             rng=rng,
         )
 
-        accounts_df = pd.DataFrame(
-            {
-                "account_id": pop.account_ids,
-                "bank_id": pop.bank_ids.astype(str),
-                "persona": pop.personas.astype(str),
-                "opened_at": pd.to_datetime(pop.opened_at_us, unit="us"),
-                "initial_balance_paise": pop.initial_balances,
-            }
-        )
-
         n_reg = pop.n_regular
         log_lo = np.array(
             [np.log(PERSONA_SPEND_PAISE[str(p)][0]) for p in pop.personas[:n_reg]],
@@ -110,13 +104,117 @@ class World:
             dtype=np.int64,
         )
 
-        balances = pop.initial_balances.copy()
         ledger = TaintLedger(pop.account_ids)
         planner = GangPlanner.create(pop, ledger, cfg.days, start_us, rng, level=cfg.level)
+        # Build accounts_df and balances after GangPlanner adjusts mule ages and initial balances.
+        accounts_df = pd.DataFrame(
+            {
+                "account_id": pop.account_ids,
+                "bank_id": pop.bank_ids.astype(str),
+                "persona": pop.personas.astype(str),
+                "opened_at": pd.to_datetime(pop.opened_at_us, unit="us"),
+                "initial_balance_paise": pop.initial_balances,
+            }
+        )
+        balances = pop.initial_balances.copy()
+
+        dormant_mules = {idx for idx, src in planner.mule_sources.items() if src == "dormant"}
+        student_recruited = {
+            idx: planner.mule_recruited_us[idx]
+            for idx, src in planner.mule_sources.items()
+            if src == "student"
+        }
+        sold_recruited = {
+            idx: planner.mule_recruited_us[idx]
+            for idx, src in planner.mule_sources.items()
+            if src == "sold"
+        }
+        cam_target = CAMOUFLAGE_LEVEL.get(cfg.level, 0.50)
+        student_post_keep = min(1.0, cam_target * 1.9)  # 0.95 at level 3
+        sold_post_floor = min(0.85, cam_target * 0.90)  # 0.45 at level 3
+
+        pre_spend_events: dict[tuple[int, int], list[tuple[int, int, int]]] = {}
+        end_us = start_us + cfg.days * DAY_US
+        for idx, src in planner.mule_sources.items():
+            if src == "dormant":
+                continue
+            rec_us = planner.mule_recruited_us[idx]
+            win_start = max(start_us, int(pop.opened_at_us[idx]), rec_us - 12 * DAY_US)
+            win_end = rec_us - HOUR_US
+            if win_end <= win_start:
+                continue
+            keep_target = MULE_HANDOVER_KEEP_PAISE[src]
+            first_day = int((win_start - start_us) // DAY_US) + 1
+            last_day = int((win_end - start_us) // DAY_US) + 1
+            hours = (12, 17, 20) if src == "student" else (9, 11, 13, 15, 17, 19, 21)
+            for d in range(first_day, last_day + 1):
+                day_base = start_us + (d - 1) * DAY_US
+                for hour in hours:
+                    ts_us = day_base + hour * HOUR_US + int(rng.integers(60, 3540)) * 1_000_000
+                    if win_start <= ts_us <= win_end and ts_us < end_us:
+                        pre_spend_events.setdefault((d, hour), []).append((ts_us, idx, keep_target))
+        for bucket in pre_spend_events.values():
+            bucket.sort(key=lambda item: item[0])
+
         n_mules = sum(1 for r in ledger.roles if r in ("mule_l1", "mule_l2", "cashout"))
         lookalikes = LookalikePlanner.create(pop, ledger, n_mules, cfg.days, start_us, rng)
         lookalike_mask = np.array([r == "lookalike" for r in ledger.roles], dtype=bool)
+        mule_set = set(planner.mule_sources)
         cash_sink_set = set(pop.cash_sink_idx.values())
+
+        # ~3% of pre-opened normal personal/shopkeeper accounts stay silent for 20+ days
+        # before becoming active, so long dormancy alone does not mark mules (#153).
+        silent_until_us: dict[int, int] = {}
+        if cfg.days >= 25:
+            silent_cands = [
+                i
+                for i in range(n_reg)
+                if ledger.roles[i] == "normal"
+                and pop.opened_at_us[i] < start_us
+                and str(pop.personas[i]) in ("student", "shopkeeper", "salaried", "elderly")
+            ]
+            n_silent = min(len(silent_cands), max(1, round(0.03 * len(silent_cands))))
+            if n_silent > 0:
+                hi_day = min(cfg.days - 2, 37)
+                for idx in rng.choice(silent_cands, size=n_silent, replace=False):
+                    wake_day = int(rng.integers(21, max(22, hi_day + 1)))
+                    silent_until_us[int(idx)] = start_us + (wake_day - 1) * DAY_US
+
+        # ~6% of innocent students have a busy 7-day spending week (fest, travel, exam fees),
+        # funded by a parent transfer at the start of the week so they match student mules (#153).
+        student_busy_events: dict[tuple[int, int], list[tuple[int, int, str]]] = {}
+        innocent_students = [
+            int(i)
+            for i in pop.student_idx
+            if ledger.roles[int(i)] == "normal" and int(i) not in silent_until_us
+        ]
+        n_busy = min(len(innocent_students), max(1, round(0.06 * len(innocent_students))))
+        if n_busy > 0 and cfg.days >= 7:
+            for stu in rng.choice(innocent_students, size=n_busy, replace=False):
+                stu_i = int(stu)
+                b_start = int(rng.integers(2, max(3, cfg.days - 5)))
+                parent = pop.family_parent.get(stu_i)
+                if parent is not None:
+                    top_ts = (
+                        start_us
+                        + (b_start - 1) * DAY_US
+                        + 9 * HOUR_US
+                        + int(rng.integers(60, 3540)) * 1_000_000
+                    )
+                    if top_ts < end_us:
+                        student_busy_events.setdefault((b_start, 9), []).append(
+                            (top_ts, stu_i, "topup")
+                        )
+                for d in range(b_start, min(cfg.days + 1, b_start + 7)):
+                    day_base = start_us + (d - 1) * DAY_US
+                    for hour in (11, 14, 17, 20):
+                        ts_us = day_base + hour * HOUR_US + int(rng.integers(60, 3540)) * 1_000_000
+                        if ts_us < end_us:
+                            student_busy_events.setdefault((d, hour), []).append(
+                                (ts_us, stu_i, "spend")
+                            )
+        for bucket in student_busy_events.values():
+            bucket.sort(key=lambda item: item[0])
         p_txn: list[int] = []
         p_ts: list[int] = []
         p_src: list[int] = []
@@ -139,10 +237,30 @@ class World:
             txn_id += 1
             return cur
 
+        def _allows_normal(acc: int, ts_us: int) -> bool:
+            if acc in dormant_mules:
+                return False
+            wake_us = silent_until_us.get(acc)
+            if wake_us is not None and ts_us < wake_us:
+                return False
+            rec_stu = student_recruited.get(acc)
+            if rec_stu is not None and ts_us >= rec_stu:
+                if student_post_keep < 1.0 and float(rng.random()) >= student_post_keep:
+                    return False
+            rec_us = sold_recruited.get(acc)
+            if rec_us is not None and ts_us >= rec_us:
+                days_since = (ts_us - rec_us) / DAY_US
+                keep_prob = sold_post_floor + (1.0 - sold_post_floor) * (0.5**days_since)
+                if float(rng.random()) >= keep_prob:
+                    return False
+            return True
+
         def exec_payment(ts_us: int, src: int, dst: int, raw_amt: int, ch: str) -> None:
             if src == dst:
                 return
             if ts_us < pop.opened_at_us[src] or ts_us < pop.opened_at_us[dst]:
+                return
+            if not _allows_normal(src, ts_us) or not _allows_normal(dst, ts_us):
                 return
             # Normal life spends clean money only so mules do not leak case taint to friends.
             avail = int(balances[src]) - ledger.tainted_total(src)
@@ -152,18 +270,53 @@ class World:
             record_txn(ts_us, src, dst, amt, ch)
             ledger.record_clean_payment()
 
+        def exec_pre_spend(ts_us: int, acc: int, keep_paise: int) -> None:
+            if ts_us < pop.opened_at_us[acc]:
+                return
+            clean = int(balances[acc]) - ledger.tainted_total(acc)
+            excess = clean - keep_paise
+            min_excess = 50_000 if str(pop.personas[acc]) == "student" else int(min_amt[acc])
+            if excess < min_excess:
+                return
+            persona_cap = PERSONA_SPEND_PAISE[str(pop.personas[acc])][1]
+            if str(pop.personas[acc]) == "student" and excess >= 300_000:
+                persona_cap = 200_000
+            persona_hi = min(persona_cap, 500_000)
+            lo_draw = max(int(min_amt[acc]), persona_hi // 2)
+            raw_amt = int(rng.integers(lo_draw // 100, persona_hi // 100 + 1)) * 100
+            amt = min(raw_amt, (excess // 100) * 100, persona_hi)
+            if amt < int(min_amt[acc]):
+                return
+            roll = float(rng.random())
+            if roll < 0.35:
+                dst = pop.cash_sink_idx[str(pop.bank_ids[acc])]
+                ch = "ATM_CASHOUT"
+            elif roll < 0.70:
+                dst = int(pop.p2m_contacts[acc, int(rng.integers(0, pop.p2m_contacts.shape[1]))])
+                ch = "P2M"
+            else:
+                dst = int(pop.p2p_contacts[acc, int(rng.integers(0, pop.p2p_contacts.shape[1]))])
+                ch = "P2P"
+            exec_payment(ts_us, acc, dst, amt, ch)
+
         def exec_gang_hop(hop: PlannedHop) -> None:
             if hop.kind == "theft":
                 raw_clean = ledger.clean_balances(balances)
                 victim_bals = np.where(lookalike_mask, -1, raw_clean)
+                min_theft = planner.min_theft_paise(hop.scam_type)
                 src = planner.pick_victim(
-                    victim_bals, 1_000_00, scam_type=hop.scam_type, case_id=hop.case_id
+                    victim_bals,
+                    max(hop.amount_paise, min_theft),
+                    scam_type=hop.scam_type,
+                    case_id=hop.case_id,
                 )
                 if src is None or src == hop.dst:
                     return
                 if hop.ts_us < pop.opened_at_us[src] or hop.ts_us < pop.opened_at_us[hop.dst]:
                     return
                 avail = int(raw_clean[src])
+                if avail < min_theft:
+                    return
                 amt = min(hop.amount_paise, avail)
                 if amt < 100:
                     return
@@ -190,16 +343,46 @@ class World:
         n_p2p_cols = pop.p2p_contacts.shape[1]
         n_p2m_cols = pop.p2m_contacts.shape[1]
 
+        def _allows_habit(ev: tuple[int, int, int, int, str]) -> bool:
+            ev_ts, src, dst, _amt, ch = ev
+            if src in dormant_mules or dst in dormant_mules:
+                return False
+            if (src in silent_until_us and ev_ts < silent_until_us[src]) or (
+                dst in silent_until_us and ev_ts < silent_until_us[dst]
+            ):
+                return False
+            if src in sold_recruited and ev_ts >= sold_recruited[src]:
+                return False
+            if dst in sold_recruited and ev_ts >= sold_recruited[dst]:
+                return False
+            # Skip lump-sum inflows (salary/pension/pocket money) too close to recruitment
+            # or when a student mule already holds enough clean money, so balances stay
+            # small without oversized pre-recruitment withdrawals.
+            rec_us = planner.mule_recruited_us.get(dst)
+            if rec_us is not None and ch in ("SALARY", "PENSION", "P2P"):
+                src_type = planner.mule_sources.get(dst)
+                lead = 12 * DAY_US if src_type == "student" else 6 * DAY_US
+                if 0 <= rec_us - ev_ts < lead:
+                    return False
+                if src_type == "student" and ev_ts < rec_us and balances[dst] >= 200_000:
+                    return False
+            return True
+
         for day in range(1, cfg.days + 1):
             day_start, _day_end = day_bounds(day, n_days=cfg.days)
             day_start_us = _ts_to_us(day_start)
 
             for hour in range(24):
                 h_start_us = day_start_us + hour * HOUR_US
-                habit_events = scheduled_habit_events_for_hour(day, hour, h_start_us, pop, rng)
+                raw_habits = scheduled_habit_events_for_hour(day, hour, h_start_us, pop, rng)
+                habit_events = [ev for ev in raw_habits if _allows_habit(ev)]
+                spend_events = pre_spend_events.pop((day, hour), [])
+                busy_events = student_busy_events.pop((day, hour), [])
                 gang_events = planner.pop_hour_events(day, hour)
                 look_events: list[LookalikeEvent] = lookalikes.pop_hour_events(day, hour)
                 h_idx = 0
+                d_idx = 0
+                b_idx = 0
                 g_idx = 0
                 l_idx = 0
 
@@ -208,17 +391,25 @@ class World:
                     cur_day: int = day,
                     cur_hour: int = hour,
                     cur_habits: list[tuple[int, int, int, int, str]] = habit_events,
+                    cur_spends: list[tuple[int, int, int]] = spend_events,
+                    cur_busy: list[tuple[int, int, str]] = busy_events,
                     cur_looks: list[LookalikeEvent] = look_events,
                 ) -> None:
-                    nonlocal h_idx, g_idx, l_idx, gang_events
+                    nonlocal h_idx, d_idx, b_idx, g_idx, l_idx, gang_events
                     cur_len = len(cur_habits)
+                    spend_len = len(cur_spends)
+                    busy_len = len(cur_busy)
                     look_len = len(cur_looks)
                     while True:
                         h_ts = cur_habits[h_idx][0] if h_idx < cur_len else None
+                        d_ts = cur_spends[d_idx][0] if d_idx < spend_len else None
+                        b_ts = cur_busy[b_idx][0] if b_idx < busy_len else None
                         g_ts = gang_events[g_idx].ts_us if g_idx < len(gang_events) else None
                         l_ts = cur_looks[l_idx].ts_us if l_idx < look_len else None
                         candidates = [
-                            t for t in (h_ts, g_ts, l_ts) if t is not None and t <= cutoff_us
+                            t
+                            for t in (h_ts, d_ts, b_ts, g_ts, l_ts)
+                            if t is not None and t <= cutoff_us
                         ]
                         if not candidates:
                             break
@@ -234,6 +425,29 @@ class World:
                                     key=lambda h: h.ts_us,
                                 )
                                 g_idx = 0
+                        elif d_ts is not None and d_ts == nxt:
+                            exec_pre_spend(*cur_spends[d_idx])
+                            d_idx += 1
+                        elif b_ts is not None and b_ts == nxt:
+                            b_ts_ev, stu, kind = cur_busy[b_idx]
+                            if kind == "topup":
+                                parent = pop.family_parent.get(stu)
+                                if parent is not None:
+                                    t_amt = int(rng.integers(50, 121)) * 10_000
+                                    exec_payment(b_ts_ev, parent, stu, t_amt, "P2P")
+                            else:
+                                b_amt = int(rng.integers(250, 601)) * 100
+                                if float(rng.random()) < 0.6:
+                                    b_dst = int(
+                                        pop.p2m_contacts[stu, int(rng.integers(0, n_p2m_cols))]
+                                    )
+                                    exec_payment(b_ts_ev, stu, b_dst, b_amt, "P2M")
+                                else:
+                                    b_dst = int(
+                                        pop.p2p_contacts[stu, int(rng.integers(0, n_p2p_cols))]
+                                    )
+                                    exec_payment(b_ts_ev, stu, b_dst, b_amt, "P2P")
+                            b_idx += 1
                         elif l_ts is not None and l_ts == nxt:
                             ev = cur_looks[l_idx]
                             exec_payment(ev.ts_us, ev.src, ev.dst, ev.amount_paise, ev.channel)
@@ -288,6 +502,16 @@ class World:
                     if r < cfg.cashout_share:
                         dst = pop.cash_sink_idx[str(pop.bank_ids[src])]
                         ch = "ATM_CASHOUT"
+                        # Occasional >₹8,000 cash withdrawals by innocent adults (rent,
+                        # wedding, medical bills) so large ATMs are not unique to mules (#153).
+                        if (
+                            src not in mule_set
+                            and str(pop.personas[src]) in ("salaried", "shopkeeper", "elderly")
+                            and float(rng.random()) < 0.035
+                        ):
+                            large_atm = int(rng.integers(17, 51)) * 50_000
+                            if int(balances[src]) - ledger.tainted_total(src) >= large_atm:
+                                amt = large_atm
                     elif r < cfg.cashout_share + cfg.p2m_share:
                         dst = int(p2m_dsts[i])
                         ch = "P2M"

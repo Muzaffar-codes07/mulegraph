@@ -90,7 +90,7 @@ class LabelledData:
         return pd.date_range(start, end, freq=every)[1:]
 
     def _left_out(self, part: str) -> set[str]:
-        return left_out(self._truth, part, self.meta.seed)
+        return left_out(self._truth, part, self.n_days)
 
     def _labels(self, part: str, cp: Checkpoint) -> pd.Series:
         labels = labels_at(self._truth, cp.features.index, cp.ts)

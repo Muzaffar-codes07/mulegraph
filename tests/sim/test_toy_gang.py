@@ -94,7 +94,7 @@ def test_taint_conservation(tmp_path: Path) -> None:
 def test_toy_supports_training_split() -> None:
     out = World(SimConfig.for_level(3, seed=42, toy=True)).run()
     splits = split_days(14)
-    assert len(split_rings(out.truth.accounts, seed=42)["test"]) == 1
+    assert len(split_rings(out.truth.accounts, n_days=14)["test"]) == 1
     all_ids = pd.Index(out.accounts["account_id"])
     scam_txns = out.truth.payments[out.truth.payments["scam_case_id"].notna()]["txn_id"]
     scam_days = set(
@@ -105,7 +105,7 @@ def test_toy_supports_training_split() -> None:
 
     for part, days_range in splits.items():
         assert scam_days & set(days_range), f"expected scam payments in {part} days"
-        kept = all_ids.difference(pd.Index(sorted(left_out(out.truth.accounts, part, seed=42))))
+        kept = all_ids.difference(pd.Index(sorted(left_out(out.truth.accounts, part, n_days=14))))
         if part == "train":
             early_cp = DAY_1 + pd.Timedelta(days=list(days_range)[2], hours=23)
             late_cp = DAY_1 + pd.Timedelta(days=list(days_range)[-1] - 1, hours=23)

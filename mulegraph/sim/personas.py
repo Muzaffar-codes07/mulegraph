@@ -135,10 +135,16 @@ def build_population(
     sink_age_days = rng.integers(365, 1460, size=n_sinks, dtype=np.int64)
     opened_at_us[n_reg:] = start_us - sink_age_days * DAY_US
 
+    # ~10% of regular non-merchant accounts start with low paycheck-to-paycheck balances
+    # (₹0-₹1,000) so low initial balance does not single out mules (#153).
     initial_balances = np.zeros(n_accounts, dtype=np.int64)
+    low_bal_mask = (reg_personas != "merchant") & (rng.random(n_reg) < 0.10)
     for i in range(n_reg):
-        lo, hi = BALANCE_RANGE_PAISE[str(reg_personas[i])]
-        initial_balances[i] = int(rng.integers(lo // 100, hi // 100 + 1)) * 100
+        if low_bal_mask[i]:
+            initial_balances[i] = int(rng.integers(0, 11)) * 10_000
+        else:
+            lo, hi = BALANCE_RANGE_PAISE[str(reg_personas[i])]
+            initial_balances[i] = int(rng.integers(lo // 100, hi // 100 + 1)) * 100
 
     cash_sink_idx = {b: n_reg + idx for idx, b in enumerate(banks)}
     student_idx = np.flatnonzero(reg_personas == "student")
