@@ -369,7 +369,7 @@ class LookalikePlanner:
                         out_ts = w_ts + int(rng.integers(30, 240)) * MIN_EVENT_GAP_US
                         if float(rng.random()) < 0.65:
                             sink = pop.cash_sink_idx[str(pop.bank_ids[worker])]
-                            add_ev(out_ts, worker, sink, w_out, "ATM_CASHOUT")
+                            add_ev(out_ts, worker, sink, min(w_out, 2_500_000), "ATM_CASHOUT")
                         else:
                             home = int(
                                 pop.p2p_contacts[
