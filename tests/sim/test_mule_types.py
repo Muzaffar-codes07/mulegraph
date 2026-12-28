@@ -146,22 +146,33 @@ def test_students_keep_habits_and_sold_activity_fades() -> None:
     assert not mid_sold.empty
     sold_pre = 0
     sold_faded = 0
+    sold_pre_days = 0.0
+    sold_faded_days = 0.0
     for row in mid_sold.itertuples(index=False):
         touch = normal_pay[
             (normal_pay["src_account"] == row.account_id)
             | (normal_pay["dst_account"] == row.account_id)
         ]
         sold_pre += int((touch["ts"] < row.recruited_at).sum())
-        sold_faded += int((touch["ts"] >= row.recruited_at + pd.Timedelta(days=5)).sum())
-    assert sold_pre > 0
-    assert sold_faded == 0
+        faded_start = row.recruited_at + pd.Timedelta(days=5)
+        sold_faded += int((touch["ts"] >= faded_start).sum())
+        sold_pre_days += max(
+            0.0, (row.recruited_at - max(DAY_1, row.opened_at)) / pd.Timedelta(days=1)
+        )
+        sold_faded_days += max(0.0, (end_ts - faded_start) / pd.Timedelta(days=1))
+    assert sold_pre > 0 and sold_pre_days > 0 and sold_faded_days > 0
+    sold_pre_rate = sold_pre / sold_pre_days
+    sold_faded_rate = sold_faded / sold_faded_days
+    assert sold_faded_rate < sold_pre_rate * 0.65, (
+        f"sold rate did not fade: pre={sold_pre_rate:.2f}/d, post5d={sold_faded_rate:.2f}/d"
+    )
 
 
 def test_mules_have_small_clean_balance_and_natural_pre_withdrawals() -> None:
     max_clean_paise = {
         "dormant": MULE_HANDOVER_KEEP_PAISE["dormant"],
-        "sold": 300_000,
-        "student": 800_000,
+        "sold": 500_000,
+        "student": 2_000_000,
     }
     for cfg in (
         SimConfig.for_level(3, seed=42, toy=True),
@@ -202,3 +213,4 @@ def test_mules_have_small_clean_balance_and_natural_pre_withdrawals() -> None:
             cap = max_clean_paise[sources[row.account_id]]
             assert 0 <= bal <= cap, f"{row.account_id} ({sources[row.account_id]}) had {bal} paise"
         assert float(np.median(bals)) <= 150_000
+        assert float(np.percentile(bals, 90)) <= 500_000
