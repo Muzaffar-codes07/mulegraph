@@ -1,7 +1,7 @@
 """PostgreSQL ORM schema for MuleGraph (#32 / #103).
 
 Ground-truth tables (accounts_truth, payments_truth) live at the bottom and may
-only be read by api/app/routers/results.py and api/app/replay.py.
+only be read by api/app/routers/results.py.
 """
 
 from __future__ import annotations
@@ -38,7 +38,7 @@ class DatasetRow(Base):
     __tablename__ = "datasets"
 
     level: Mapped[int] = mapped_column(Integer, primary_key=True)
-    seed: Mapped[int] = mapped_column(Integer, nullable=False, default=42)
+    seed: Mapped[int] = mapped_column(Integer, nullable=False)
     loaded_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=_utc_naive_now)
     active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     n_accounts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
@@ -169,7 +169,7 @@ class ResultRow(Base):
     __tablename__ = "results"
 
     exp_id: Mapped[str] = mapped_column(String(32), primary_key=True)
-    level: Mapped[int] = mapped_column(Integer, nullable=False, default=3)
+    level: Mapped[int] = mapped_column(Integer, nullable=False)
     body: Mapped[dict] = mapped_column(JSON_B, nullable=False, default=dict)
 
 

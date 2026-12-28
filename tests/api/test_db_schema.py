@@ -2,20 +2,22 @@
 
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 from alembic import command
 from alembic.autogenerate import compare_metadata
 from alembic.config import Config
 from alembic.migration import MigrationContext
-from fastapi.testclient import TestClient
 from sqlalchemy import inspect
 
 from api.app import models  # noqa: F401 - ensure all ORM tables are registered
 from api.app.db import Base, make_engine
-from api.app.main import app
 
-ALEMBIC_INI = Path(__file__).resolve().parents[2] / "api" / "alembic.ini"
+ROOT = Path(__file__).resolve().parents[2]
+ALEMBIC_INI = ROOT / "api" / "alembic.ini"
 
 
 def _alembic_config(db_url: str) -> Config:
@@ -119,13 +121,20 @@ def test_models_match_migration(tmp_path: Path) -> None:
         engine.dispose()
 
 
-def test_api_startup_does_not_create_tables(tmp_path: Path, monkeypatch) -> None:
+def test_api_startup_does_not_create_tables(tmp_path: Path) -> None:
     db_path = tmp_path / "startup.db"
     db_url = f"sqlite:///{db_path}"
-    monkeypatch.setenv("DATABASE_URL", db_url)
-
-    res = TestClient(app).get("/health")
-    assert res.status_code == 200
+    env = os.environ.copy()
+    env["DATABASE_URL"] = db_url
+    env["PYTHONPATH"] = str(ROOT)
+    script = (
+        "from fastapi.testclient import TestClient\n"
+        "from api.app.main import app\n"
+        "with TestClient(app) as client:\n"
+        "    res = client.get('/health')\n"
+        "    assert res.status_code == 200\n"
+    )
+    subprocess.run([sys.executable, "-c", script], cwd=str(ROOT), env=env, check=True)
 
     engine = make_engine(db_url)
     try:
