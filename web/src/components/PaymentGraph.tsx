@@ -24,6 +24,7 @@ export function PaymentGraph({ data, height = 480 }: PaymentGraphProps) {
         primitives: {
           edges: { paths: [rendering.pathLine()], extremities: [rendering.extremityArrow()] },
         },
+        settings: { itemSizesReference: "screen" },
         styles: {
           nodes: [
             {
