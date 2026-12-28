@@ -2,7 +2,12 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from mulegraph.explain.templates import NETWORK_PATTERN, TEMPLATES, render
+from mulegraph.explain.templates import (
+    NETWORK_PATTERN,
+    NETWORK_PATTERN_LOW,
+    TEMPLATES,
+    render,
+)
 from mulegraph.io import FEATURE_COLUMNS
 
 
@@ -91,7 +96,7 @@ def test_handles_empty_and_zero_values():
         {"feature": "dormant_days_before", "value": 0.0, "shap": -0.02},
     ]
     assert render(factors, features) == [
-        "Never forwarded money out after receiving it",
+        "No money sent on in the last 7 days",
         "Sent 75% of incoming money out in the last 24 hours",
         "Sent no payments in the last 24 hours",
         "No payments between midnight and 5 am",
@@ -113,10 +118,49 @@ def test_five_realistic_examples():
         "Sent 89% of incoming money out within 22 minutes",
         NETWORK_PATTERN,
         "67% of counterparties are at other banks",
-        "Quiet for 28 days before this week's activity",
+        "Longest quiet period before this week: 28 days",
     ]
 
 
 def test_unknown_feature_raises():
     with pytest.raises(KeyError):
         render([{"feature": "not_a_feature", "value": 1, "shap": 0.1}], pd.Series(dtype=float))
+
+
+def test_pass_through_when_nothing_came_in():
+    features = pd.Series(
+        {
+            "pass_through_24h": 3893.0,
+            "in_amt_24h": 0.0,
+            "out_amt_24h": float(np.log1p(3893)),
+            "dwell_median_min": 526.0,
+        }
+    )
+    factors = [{"feature": "pass_through_24h", "value": 3893.0, "shap": 0.3}]
+    assert render(factors, features) == [
+        "Sent \u20b93,893 in the last 24 hours without receiving anything"
+    ]
+
+
+def test_pass_through_when_more_went_out_than_came_in():
+    features = pd.Series(
+        {
+            "pass_through_24h": 1.6,
+            "in_amt_24h": float(np.log1p(10_000)),
+            "out_amt_24h": float(np.log1p(16_000)),
+            "dwell_median_min": 30.0,
+        }
+    )
+    factors = [{"feature": "pass_through_24h", "value": 1.6, "shap": 0.3}]
+    assert render(factors, features) == [
+        "Sent more money out than came in during the last 24 hours"
+    ]
+
+
+def test_network_pattern_that_lowers_the_score_uses_another_sentence():
+    features = pd.Series(dtype=float)
+    low = render([{"feature": "network_pattern", "value": 0, "shap": -0.2}], features)
+    high = render([{"feature": "network_pattern", "value": 0, "shap": 0.2}], features)
+    assert low == ["Its connections look like those of ordinary accounts"]
+    assert low == [NETWORK_PATTERN_LOW]
+    assert high == [NETWORK_PATTERN]

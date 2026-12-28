@@ -7,6 +7,7 @@ import numpy as np
 import pandas as pd
 
 NETWORK_PATTERN = "Connected to accounts that behave like mules"
+NETWORK_PATTERN_LOW = "Its connections look like those of ordinary accounts"
 
 TemplateFn = Callable[[float | None, pd.Series], str]
 
@@ -74,12 +75,32 @@ def _share_sentence(value: float | None, zero: str, template: str, missing: str)
     return template.format(pct=pct)
 
 
+def _rupees_value(features: pd.Series, name: str) -> float | None:
+    if features is None:
+        return None
+    logged = _finite(features.get(name))
+    if logged is None:
+        return None
+    return float(np.expm1(max(0.0, logged)))
+
+
 def _pass_through(value: float | None, features: pd.Series) -> str:
     if value is None:
         return "24-hour pass-through rate unavailable"
     pct = max(0, round(value * 100))
     if pct == 0:
         return "Sent none of the incoming money out in the last 24 hours"
+    money_in = _rupees_value(features, "in_amt_24h")
+    money_out = _rupees_value(features, "out_amt_24h")
+    if money_in is not None and money_out is not None:
+        if round(money_in) == 0:
+            return (
+                f"Sent {_format_rupees(money_out)} in the last 24 hours without receiving anything"
+            )
+        if money_out > money_in:
+            return "Sent more money out than came in during the last 24 hours"
+    elif pct > 100:
+        return "Sent more money out than came in during the last 24 hours"
     dwell = _finite(features.get("dwell_median_min")) if features is not None else None
     if dwell is not None:
         mins = max(1, round(dwell))
@@ -89,7 +110,7 @@ def _pass_through(value: float | None, features: pd.Series) -> str:
 
 def _dwell(value: float | None, _: pd.Series) -> str:
     if value is None:
-        return "Never forwarded money out after receiving it"
+        return "No money sent on in the last 7 days"
     mins = round(max(0.0, value))
     if mins < 1:
         return "Forwarded incoming money in under 1 minute on average"
@@ -111,7 +132,7 @@ def _dormant(value: float | None, _: pd.Series) -> str:
     days = round(max(0.0, value))
     if days == 0:
         return "Active with no dormant gap before this week"
-    return f"Quiet for {days} {_plural(days, 'day')} before this week's activity"
+    return f"Longest quiet period before this week: {days} {_plural(days, 'day')}"
 
 
 def _balance_ratio(value: float | None, _: pd.Series) -> str:
@@ -214,7 +235,9 @@ def render(factors: list[dict], features: pd.Series) -> list[str]:
     for factor in factors:
         name = factor["feature"]
         if name == "network_pattern":
-            sentences.append(NETWORK_PATTERN)
+            shap = _finite(factor.get("shap"))
+            low = shap is not None and shap < 0
+            sentences.append(NETWORK_PATTERN_LOW if low else NETWORK_PATTERN)
             continue
         template = TEMPLATES.get(name)
         if template is None:
