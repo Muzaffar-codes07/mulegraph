@@ -1,4 +1,5 @@
 import json
+import shutil
 from dataclasses import replace
 from pathlib import Path
 
@@ -10,6 +11,7 @@ from mulegraph.days import DAY_1
 from mulegraph.eval.data import LabelledData
 from mulegraph.eval.split import split_rings
 from mulegraph.features import account_features
+from mulegraph.io import write_table
 from mulegraph.models import __main__ as command
 from mulegraph.models.graphsage import load_settings
 from mulegraph.models.hybrid import MuleGraphScorer
@@ -27,7 +29,7 @@ def data(dataset) -> LabelledData:
 def truth(dataset) -> pd.DataFrame:
     """The answers, with the part that each mule's ring belongs to."""
     table = pd.read_parquet(dataset / ACCOUNTS_TRUTH.filename)
-    part = {ring: part for part, rings in split_rings(table, seed=42).items() for ring in rings}
+    part = {ring: part for part, rings in split_rings(table, n_days=12).items() for ring in rings}
     return table.assign(part=table["ring_id"].map(part)).set_index("account_id")
 
 
@@ -47,11 +49,13 @@ def test_a_model_is_never_trained_on_the_test_days(data):
         data.training("test")
 
 
-@pytest.mark.parametrize("part", ["train", "validation"])
-def test_labels_are_true_and_say_nothing_about_other_rings(data, truth, part):
+@pytest.mark.parametrize(
+    ("part", "seen"), [("train", {"train"}), ("validation", {"train", "validation"})]
+)
+def test_labels_are_true_and_say_nothing_about_other_rings(data, truth, part, seen):
     cp = data.training(part)[-1]
     started = truth[truth["first_scam_in_at"] <= cp.ts]
-    assert set(started["part"]) == {"train", "validation", "test"}
+    assert set(started["part"]) == seen
     assert set(cp.labels.index[cp.labels == 1]) == set(started.index[started["part"] == part])
     no_label = cp.features.index.difference(cp.labels.index)
     assert (truth["role"][no_label] == "mule_l1").all()
@@ -91,6 +95,20 @@ def test_perfect_scores_get_perfect_numbers(data, truth, part):
     assert found["caught_24h"] == 1
     hours = {"validation": (day(6), day(8)), "test": (day(8), day(12))}[part]
     assert oracle.seen == list(pd.date_range(*hours, freq="h")[1:])
+
+
+def test_a_late_mule_of_an_earlier_ring_does_not_count(dataset, truth, tmp_path):
+    """Its ring started in the training days, so the test must not ask who caught it."""
+    folder = shutil.copytree(dataset, tmp_path / "copy")
+    # Equal scores are queued by account ID, so the last one gets no alert on its first day.
+    late = truth.index[truth["part"] == "train"].max()
+    table = pd.read_parquet(folder / ACCOUNTS_TRUTH.filename)
+    table.loc[table["account_id"] == late, "first_scam_in_at"] = day(8) + pd.Timedelta("1h")
+    write_table(table, folder, ACCOUNTS_TRUTH)
+    oracle = Oracle(truth[truth["part"] == "test"], right=True)
+    found = LabelledData(folder).evaluate(oracle, "test")
+    assert found["pr_auc"] == 1
+    assert found["caught_24h"] == 1
 
 
 def test_wrong_scores_get_poor_numbers(data, truth):
