@@ -5,6 +5,7 @@ from __future__ import annotations
 import pandas as pd
 
 from mulegraph.days import DAY_1, day_of
+from mulegraph.eval.labels import MULE_ROLES
 from mulegraph.sim import SimConfig, World
 
 
@@ -66,10 +67,11 @@ def test_open_salaried_and_elderly_accounts_get_paid() -> None:
     cfg = SimConfig.for_level(3, seed=42, n_accounts=2_000, n_banks=8, days=45)
     out = World(cfg).run()
     accounts = out.accounts.set_index("account_id")
+    mules = set(out.truth.accounts.loc[out.truth.accounts["role"].isin(MULE_ROLES), "account_id"])
     pay = out.payments.assign(day=out.payments["ts"].map(lambda ts: day_of(ts, n_days=45)))
 
     for persona, channel in (("salaried", "SALARY"), ("elderly", "PENSION")):
-        group = accounts[accounts["persona"] == persona]
+        group = accounts[(accounts["persona"] == persona) & (~accounts.index.isin(mules))]
         paid = pay[pay["channel"] == channel]
         for day in (1, 31):
             day_cutoff = DAY_1 + pd.Timedelta(days=day - 1)

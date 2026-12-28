@@ -13,10 +13,11 @@ from mulegraph import io
 from mulegraph.days import day_bounds
 from mulegraph.sim.complaints import build_complaints
 from mulegraph.sim.config import SimConfig
-from mulegraph.sim.gangs import GangPlanner, PlannedHop
+from mulegraph.sim.gangs import MULE_HANDOVER_KEEP_PAISE, GangPlanner, PlannedHop
 from mulegraph.sim.ledger import TaintLedger
 from mulegraph.sim.lookalikes import LookalikeEvent, LookalikePlanner
 from mulegraph.sim.personas import (
+    DAY_US,
     HOUR_US,
     HOUR_WEIGHTS,
     PERSONA_SPEND_PAISE,
@@ -83,16 +84,6 @@ class World:
             rng=rng,
         )
 
-        accounts_df = pd.DataFrame(
-            {
-                "account_id": pop.account_ids,
-                "bank_id": pop.bank_ids.astype(str),
-                "persona": pop.personas.astype(str),
-                "opened_at": pd.to_datetime(pop.opened_at_us, unit="us"),
-                "initial_balance_paise": pop.initial_balances,
-            }
-        )
-
         n_reg = pop.n_regular
         log_lo = np.array(
             [np.log(PERSONA_SPEND_PAISE[str(p)][0]) for p in pop.personas[:n_reg]],
@@ -110,9 +101,40 @@ class World:
             dtype=np.int64,
         )
 
-        balances = pop.initial_balances.copy()
         ledger = TaintLedger(pop.account_ids)
         planner = GangPlanner.create(pop, ledger, cfg.days, start_us, rng, level=cfg.level)
+        # Build accounts_df and balances after GangPlanner adjusts mule ages and initial balances.
+        accounts_df = pd.DataFrame(
+            {
+                "account_id": pop.account_ids,
+                "bank_id": pop.bank_ids.astype(str),
+                "persona": pop.personas.astype(str),
+                "opened_at": pd.to_datetime(pop.opened_at_us, unit="us"),
+                "initial_balance_paise": pop.initial_balances,
+            }
+        )
+        balances = pop.initial_balances.copy()
+
+        dormant_mules = {idx for idx, src in planner.mule_sources.items() if src == "dormant"}
+        sold_recruited = {
+            idx: planner.mule_recruited_us[idx]
+            for idx, src in planner.mule_sources.items()
+            if src == "sold"
+        }
+        handover_drains: dict[tuple[int, int], list[tuple[int, int, int]]] = {}
+        for idx, src in planner.mule_sources.items():
+            if src == "dormant":
+                continue
+            drain_ts = planner.mule_recruited_us[idx] - 500_000
+            if drain_ts >= start_us:
+                off = drain_ts - start_us
+                key = (int(off // DAY_US) + 1, int((off % DAY_US) // HOUR_US))
+                handover_drains.setdefault(key, []).append(
+                    (drain_ts, idx, MULE_HANDOVER_KEEP_PAISE[src])
+                )
+        for bucket in handover_drains.values():
+            bucket.sort(key=lambda item: item[0])
+
         n_mules = sum(1 for r in ledger.roles if r in ("mule_l1", "mule_l2", "cashout"))
         lookalikes = LookalikePlanner.create(pop, ledger, n_mules, cfg.days, start_us, rng)
         lookalike_mask = np.array([r == "lookalike" for r in ledger.roles], dtype=bool)
@@ -139,10 +161,22 @@ class World:
             txn_id += 1
             return cur
 
+        def _allows_normal(acc: int, ts_us: int) -> bool:
+            if acc in dormant_mules:
+                return False
+            rec_us = sold_recruited.get(acc)
+            if rec_us is not None and ts_us >= rec_us:
+                days_since = (ts_us - rec_us) / DAY_US
+                if days_since >= 5.0 or float(rng.random()) >= 0.5**days_since:
+                    return False
+            return True
+
         def exec_payment(ts_us: int, src: int, dst: int, raw_amt: int, ch: str) -> None:
             if src == dst:
                 return
             if ts_us < pop.opened_at_us[src] or ts_us < pop.opened_at_us[dst]:
+                return
+            if not _allows_normal(src, ts_us) or not _allows_normal(dst, ts_us):
                 return
             # Normal life spends clean money only so mules do not leak case taint to friends.
             avail = int(balances[src]) - ledger.tainted_total(src)
@@ -152,18 +186,35 @@ class World:
             record_txn(ts_us, src, dst, amt, ch)
             ledger.record_clean_payment()
 
+        def exec_handover_drain(ts_us: int, acc: int, keep_paise: int) -> None:
+            if ts_us < pop.opened_at_us[acc]:
+                return
+            clean = int(balances[acc]) - ledger.tainted_total(acc)
+            amt = (clean - keep_paise) // 100 * 100
+            if amt < 100:
+                return
+            sink = pop.cash_sink_idx[str(pop.bank_ids[acc])]
+            record_txn(ts_us, acc, sink, amt, "ATM_CASHOUT")
+            ledger.record_clean_payment()
+
         def exec_gang_hop(hop: PlannedHop) -> None:
             if hop.kind == "theft":
                 raw_clean = ledger.clean_balances(balances)
                 victim_bals = np.where(lookalike_mask, -1, raw_clean)
+                min_theft = planner.min_theft_paise(hop.scam_type)
                 src = planner.pick_victim(
-                    victim_bals, 1_000_00, scam_type=hop.scam_type, case_id=hop.case_id
+                    victim_bals,
+                    max(hop.amount_paise, min_theft),
+                    scam_type=hop.scam_type,
+                    case_id=hop.case_id,
                 )
                 if src is None or src == hop.dst:
                     return
                 if hop.ts_us < pop.opened_at_us[src] or hop.ts_us < pop.opened_at_us[hop.dst]:
                     return
                 avail = int(raw_clean[src])
+                if avail < min_theft:
+                    return
                 amt = min(hop.amount_paise, avail)
                 if amt < 100:
                     return
@@ -196,10 +247,20 @@ class World:
 
             for hour in range(24):
                 h_start_us = day_start_us + hour * HOUR_US
-                habit_events = scheduled_habit_events_for_hour(day, hour, h_start_us, pop, rng)
+                raw_habits = scheduled_habit_events_for_hour(day, hour, h_start_us, pop, rng)
+                habit_events = [
+                    ev
+                    for ev in raw_habits
+                    if ev[1] not in dormant_mules
+                    and ev[2] not in dormant_mules
+                    and not (ev[1] in sold_recruited and ev[0] >= sold_recruited[ev[1]])
+                    and not (ev[2] in sold_recruited and ev[0] >= sold_recruited[ev[2]])
+                ]
+                drain_events = handover_drains.pop((day, hour), [])
                 gang_events = planner.pop_hour_events(day, hour)
                 look_events: list[LookalikeEvent] = lookalikes.pop_hour_events(day, hour)
                 h_idx = 0
+                d_idx = 0
                 g_idx = 0
                 l_idx = 0
 
@@ -208,17 +269,20 @@ class World:
                     cur_day: int = day,
                     cur_hour: int = hour,
                     cur_habits: list[tuple[int, int, int, int, str]] = habit_events,
+                    cur_drains: list[tuple[int, int, int]] = drain_events,
                     cur_looks: list[LookalikeEvent] = look_events,
                 ) -> None:
-                    nonlocal h_idx, g_idx, l_idx, gang_events
+                    nonlocal h_idx, d_idx, g_idx, l_idx, gang_events
                     cur_len = len(cur_habits)
+                    drain_len = len(cur_drains)
                     look_len = len(cur_looks)
                     while True:
                         h_ts = cur_habits[h_idx][0] if h_idx < cur_len else None
+                        d_ts = cur_drains[d_idx][0] if d_idx < drain_len else None
                         g_ts = gang_events[g_idx].ts_us if g_idx < len(gang_events) else None
                         l_ts = cur_looks[l_idx].ts_us if l_idx < look_len else None
                         candidates = [
-                            t for t in (h_ts, g_ts, l_ts) if t is not None and t <= cutoff_us
+                            t for t in (h_ts, d_ts, g_ts, l_ts) if t is not None and t <= cutoff_us
                         ]
                         if not candidates:
                             break
@@ -234,6 +298,9 @@ class World:
                                     key=lambda h: h.ts_us,
                                 )
                                 g_idx = 0
+                        elif d_ts is not None and d_ts == nxt:
+                            exec_handover_drain(*cur_drains[d_idx])
+                            d_idx += 1
                         elif l_ts is not None and l_ts == nxt:
                             ev = cur_looks[l_idx]
                             exec_payment(ev.ts_us, ev.src, ev.dst, ev.amount_paise, ev.channel)
