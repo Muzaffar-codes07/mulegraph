@@ -13,6 +13,7 @@ from mulegraph.features import account_features
 from mulegraph.models import __main__ as command
 from mulegraph.models.graphsage import load_settings
 from mulegraph.models.hybrid import MuleGraphScorer
+from mulegraph.models.per_account import PerAccountScorer
 from mulegraph.truth import ACCOUNTS_TRUTH
 
 QUICK = replace(load_settings(), max_epochs=3)
@@ -136,6 +137,18 @@ def test_a_run_is_logged_and_repeats(dataset, quick_command, tmp_path):
     assert first.data.tags["git_commit"]
     files = mlflow.artifacts.download_artifacts(run_id=first.info.run_id, dst_path=str(tmp_path))
     assert MuleGraphScorer.load(Path(files) / "model").settings == QUICK
+
+
+def test_the_run_also_has_the_per_account_baseline(data, dataset, quick_command):
+    """Trained on all training checkpoints, not only on the later ones like MuleGraph's XGBoost."""
+    quick_command(["train", "--data", str(dataset)])
+    run_id = runs()[0].info.run_id
+    files = mlflow.artifacts.download_artifacts(run_id=run_id, artifact_path="model")
+    expected = PerAccountScorer()
+    expected.fit(data.training("train"), data.training("validation"))
+    cp = data.checkpoint(day(12))
+    found = PerAccountScorer.load(Path(files)).score(cp)
+    pd.testing.assert_series_equal(found, expected.score(cp), check_exact=True)
 
 
 def test_the_test_days_are_only_scored_when_asked(dataset, quick_command):
