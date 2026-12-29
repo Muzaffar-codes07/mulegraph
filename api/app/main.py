@@ -14,7 +14,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from api.app import config
 from api.app.auth import seed_default_users
 from api.app.db import SessionLocal
-from api.app.routers import alerts, auth
+from api.app.routers import accounts, alerts, auth
 
 logger = logging.getLogger(__name__)
 
@@ -53,3 +53,4 @@ def health() -> Health:
 
 app.include_router(auth.router)
 app.include_router(alerts.router)
+app.include_router(accounts.router)
