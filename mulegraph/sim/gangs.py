@@ -7,6 +7,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from mulegraph.eval.split import split_days
+from mulegraph.sim.config import SimConfig
 from mulegraph.sim.ledger import TaintLedger
 from mulegraph.sim.personas import DAY_US, HOUR_US, Population
 
@@ -33,27 +34,27 @@ MULE_HANDOVER_KEEP_PAISE: dict[str, int] = {
     "dormant": 50_000,
 }
 
-# Split caps (paise) and median forwarding delays (minutes) per difficulty level (#104).
-LEVEL_SPLIT_CAP_PAISE = {
-    1: 5_000_000,  # ₹50,000
-    2: 2_000_000,  # ₹20,000
-    3: 1_500_000,  # ₹15,000
-    4: 1_000_000,  # ₹10,000
-    5: 500_000,  # ₹5,000
-}
-LEVEL_SPLIT_MIN_PAISE = {
-    1: 1_000_000,  # ₹10,000
-    2: 1_000_000,  # ₹10,000
-    3: 500_000,  # ₹5,000
-    4: 200_000,  # ₹2,000
-    5: 100_000,  # ₹1,000
-}
-LEVEL_DELAY_MEDIAN_MIN = {1: 10, 2: 60, 3: 240, 4: 720, 5: 2160}
 TOY_RING_COUNT = 3
 
 
+def _split_round_chunks(total: int, chunk: int) -> list[int]:
+    """Split total into exact `chunk`-sized pieces plus any >=100 paisa remainder."""
+    if total < 100:
+        return []
+    n_full, rem = divmod(total, chunk)
+    parts = [chunk] * n_full
+    if rem >= 100:
+        parts.append(rem)
+    return parts
+
+
 def _split_bounded(
-    total: int, cap: int, rng: np.random.Generator, min_parts: int = 2, floor: int = 500_000
+    total: int,
+    cap: int,
+    rng: np.random.Generator,
+    min_parts: int = 2,
+    floor: int = 500_000,
+    max_extra_parts: int = 2,
 ) -> list[int]:
     """Split total paise into parts in [floor, cap] when total >= floor."""
     if total < 100:
@@ -63,8 +64,8 @@ def _split_bounded(
     max_k = max(1, total // floor)
     min_k = max(min(min_parts, max_k), (total + cap - 1) // cap)
     k = min_k
-    if max_k > min_k and total >= 2 * floor:
-        k = int(rng.integers(min_k, min(max_k, min_k + 2) + 1))
+    if max_k > min_k and total >= 2 * floor and max_extra_parts > 0:
+        k = int(rng.integers(min_k, min(max_k, min_k + max_extra_parts) + 1))
     base = (total // k // 100) * 100
     parts = [base] * k
     rem = total - base * k
@@ -134,6 +135,7 @@ class GangPlanner:
         start_us: int,
         rng: np.random.Generator,
         *,
+        cfg: SimConfig | None = None,
         mule_sources: dict[int, str] | None = None,
         mule_recruited_us: dict[int, int] | None = None,
     ) -> None:
@@ -147,9 +149,12 @@ class GangPlanner:
         self._shop_candidates = shop_candidates
         self._pop = pop
         self._level = level
-        self._split_min = LEVEL_SPLIT_MIN_PAISE.get(level, 500_000)
-        self._split_cap = LEVEL_SPLIT_CAP_PAISE.get(level, 1_500_000)
-        self._delay_med = LEVEL_DELAY_MEDIAN_MIN.get(level, 240)
+        resolved = cfg or SimConfig.for_level(level)
+        self._split_min = resolved.split_min_paise
+        self._split_cap = resolved.split_cap_paise
+        self._delay_med = resolved.delay_median_min
+        self._hops_min = resolved.hops_min
+        self._hops_max = resolved.hops_max
         self._days = days
         self._start_us = start_us
         self._end_us = start_us + days * DAY_US
@@ -172,7 +177,9 @@ class GangPlanner:
         rng: np.random.Generator,
         *,
         level: int = 3,
+        cfg: SimConfig | None = None,
     ) -> GangPlanner:
+        resolved = cfg or SimConfig.for_level(level)
         n_reg = pop.n_regular
         eligible = np.flatnonzero(np.isin(pop.personas[:n_reg], ["student", "salaried", "elderly"]))
 
@@ -249,13 +256,22 @@ class GangPlanner:
             for m_idx, src_type in zip(members, member_sources, strict=True):
                 mule_sources[m_idx] = src_type
                 mule_recruited_us[m_idx] = recruited_us
-                age_lo, age_hi = SOURCE_AGE_DAYS[src_type]
+                if resolved.mule_age_min_days is None or resolved.mule_age_max_days is None:
+                    age_lo, age_hi = SOURCE_AGE_DAYS[src_type]
+                elif resolved.mule_age_min_days >= 180 and float(rng.random()) < 0.15:
+                    # "Mostly over 180d / 1y": small tail of younger accounts.
+                    age_lo = max(1, resolved.mule_age_min_days // 12)
+                    age_hi = resolved.mule_age_min_days - 1
+                else:
+                    age_lo, age_hi = resolved.mule_age_min_days, resolved.mule_age_max_days
                 age_days = int(rng.integers(age_lo, age_hi + 1))
                 # Count account age back from the day of recruitment, not from Day 1.
                 pop.opened_at_us[m_idx] = recruited_us - age_days * DAY_US
                 bal_lo, bal_hi = SOURCE_INIT_BALANCE_PAISE[src_type]
                 if src_type == "sold" and s_day >= 8 and float(rng.random()) < 0.45:
                     bal_lo, bal_hi = 200_000, 2_000_000
+                elif src_type == "dormant" and resolved.camouflage > 0.50:
+                    bal_lo, bal_hi = 500_000, 2_000_000
                 pop.initial_balances[m_idx] = (
                     int(rng.integers(bal_lo // 100, bal_hi // 100 + 1)) * 100
                 )
@@ -291,6 +307,7 @@ class GangPlanner:
             days=days,
             start_us=start_us,
             rng=rng,
+            cfg=resolved,
             mule_sources=mule_sources,
             mule_recruited_us=mule_recruited_us,
         )
@@ -316,6 +333,9 @@ class GangPlanner:
                     }
                 )
 
+            receivers = (ring.mule_l1, *ring.mule_l2)
+            if self._hops_max == 1 and len(c_days) < len(receivers):
+                c_days = c_days + [c_days[-1]] * (len(receivers) - len(c_days))
             for c_idx, day in enumerate(c_days):
                 case_id = f"S{case_num:04d}"
                 case_num += 1
@@ -324,8 +344,12 @@ class GangPlanner:
                     n_pay, lo, hi = int(self._rng.integers(1, 4)), 5_000_000, 20_000_000
                 elif ring.scam_type == "investment":
                     n_pay, lo, hi = int(self._rng.integers(2, 5)), 1_000_000, 12_000_000
+                    if self._split_min == self._split_cap:
+                        lo = max(lo, self._split_min)
                 else:
                     n_pay, lo, hi = int(self._rng.integers(2, 5)), 200_000, 2_500_000
+                    if self._split_min == self._split_cap:
+                        n_pay = 1
 
                 for p_i in range(n_pay):
                     offset_days = (
@@ -342,12 +366,15 @@ class GangPlanner:
                         + int(self._rng.integers(60, 3540)) * 1_000_000
                     )
                     amt = int(self._rng.integers(lo // 100, hi // 100 + 1)) * 100
+                    dst_mule = (
+                        ring.mule_l1 if self._hops_max > 1 else receivers[c_idx % len(receivers)]
+                    )
                     self._add_event(
                         PlannedHop(
                             ts_us,
                             case_id,
                             -1,
-                            ring.mule_l1,
+                            dst_mule,
                             amt,
                             "P2P",
                             "theft",
@@ -410,16 +437,18 @@ class GangPlanner:
         return chosen
 
     def _hop_delay_us(self, fast: bool = False) -> int:
+        later_med = max(min(self._delay_med, 60.0), self._delay_med / 4.0)
         med = (
-            min(self._delay_med, 60)
+            later_med
             if fast
             else min(self._delay_med, 240 if self._days <= 14 else self._delay_med)
         )
         # Wider log-normal spread makes dwell times irregular across hops (#153).
+        floor_min = min(10.0, max(1.0, med * 0.3))
         mins = float(
             np.clip(
                 np.exp(self._rng.normal(np.log(max(5, med)), 0.80)),
-                10.0,
+                floor_min,
                 max(60.0, med * 3.0),
             )
         )
@@ -431,59 +460,138 @@ class GangPlanner:
             return
         ring = self.rings[theft.ring_idx]
         hold_ratio = int(self._rng.integers(68, 90))
-        fwd = (
-            actual_amt
-            if theft.follow_mode == "full"
-            else (actual_amt * hold_ratio // 100 // 100) * 100
-        )
-        min_l1_parts = max(2, len(ring.mule_l2))
-        split_floor = (
-            self._split_min
-            if (theft.scam_type != "job" or fwd // self._split_min >= min_l1_parts)
-            else min(self._split_min, 100_000)
-        )
-        l1_splits = _split_bounded(
-            fwd,
-            self._split_cap,
-            self._rng,
-            min_parts=min_l1_parts,
-            floor=split_floor,
-        )
+        if theft.follow_mode == "full":
+            fwd = actual_amt
+        elif self._split_min == self._split_cap and actual_amt >= self._split_cap:
+            fwd = max(
+                self._split_cap,
+                (actual_amt * hold_ratio // 100 // self._split_cap) * self._split_cap,
+            )
+        else:
+            fwd = (actual_amt * hold_ratio // 100 // 100) * 100
+        min_l1_parts = 1 if self._hops_max == 1 else max(2, len(ring.mule_l2))
+        if theft.scam_type != "job" or fwd // self._split_min >= min_l1_parts:
+            split_floor = self._split_min
+        elif self._hops_max == 2:
+            split_floor = max(100_000, (fwd // min_l1_parts // 100) * 100)
+        else:
+            split_floor = min(self._split_min, 100_000)
+        extra_parts = 0 if self._hops_max == 2 else 2
+        if self._split_min == self._split_cap:
+            l1_splits = _split_round_chunks(fwd, self._split_cap)
+        else:
+            l1_splits = _split_bounded(
+                fwd,
+                self._split_cap,
+                self._rng,
+                min_parts=min_l1_parts,
+                floor=split_floor,
+                max_extra_parts=extra_parts,
+            )
         t_cur = theft.ts_us
 
         for idx, part in enumerate(l1_splits):
-            l2 = ring.mule_l2[idx % len(ring.mule_l2)]
-            t_l2 = t_cur + self._hop_delay_us(fast=(self._days <= 14))
-            self._add_event(
-                PlannedHop(t_l2, theft.case_id, ring.mule_l1, l2, part, "P2P", "forward")
-            )
-            if (
-                theft.follow_mode == "hold_some"
-                and len(l1_splits) > 1
-                and idx == len(l1_splits) - 1
-            ):
-                continue
+            if self._hops_max == 1:
+                # Level 1: 1 hop from theft receiver directly to cashout or shop.
+                if (
+                    theft.follow_mode == "hold_some"
+                    and len(l1_splits) > 1
+                    and idx == len(l1_splits) - 1
+                ):
+                    continue
+                cur_holder = theft.dst
+                t_holder = t_cur
+            else:
+                if self._hops_min >= 3:
+                    # Distinct L2 chain with no 2-cycles; spread across L2[1]/L2[2] on 3-L2 rings.
+                    l2 = ring.mule_l2[0]
+                    t_l2 = t_cur + self._hop_delay_us(fast=(self._days <= 14))
+                    self._add_event(
+                        PlannedHop(t_l2, theft.case_id, ring.mule_l1, l2, part, "P2P", "forward")
+                    )
+                    if (
+                        theft.follow_mode == "hold_some"
+                        and len(l1_splits) > 1
+                        and idx == len(l1_splits) - 1
+                    ):
+                        continue
 
-            # Optional second L2 hop on multi-L2 rings before cashout/shop spend.
-            cur_holder = l2
-            t_holder = t_l2
-            if len(ring.mule_l2) >= 2 and (idx == 0 or float(self._rng.random()) < 0.45):
-                next_l2 = ring.mule_l2[(idx + 1) % len(ring.mule_l2)]
-                t_holder = t_holder + self._hop_delay_us(fast=True)
-                self._add_event(
-                    PlannedHop(t_holder, theft.case_id, cur_holder, next_l2, part, "P2P", "forward")
-                )
-                cur_holder = next_l2
+                    cur_holder = l2
+                    t_holder = t_l2
+                    if self._hops_max >= 4 and len(ring.mule_l2) >= 3:
+                        steps = [1, 2] if (idx <= 1 or float(self._rng.random()) < 0.65) else [1]
+                    elif len(ring.mule_l2) >= 3:
+                        steps = [1] if idx % 2 == 0 else [2]
+                    elif len(ring.mule_l2) >= 2:
+                        steps = [1]
+                    else:
+                        steps = []
+                    for step in steps:
+                        next_l2 = ring.mule_l2[step]
+                        t_holder = t_holder + self._hop_delay_us(fast=True)
+                        self._add_event(
+                            PlannedHop(
+                                t_holder,
+                                theft.case_id,
+                                cur_holder,
+                                next_l2,
+                                part,
+                                "P2P",
+                                "forward",
+                            )
+                        )
+                        cur_holder = next_l2
+                else:
+                    l2 = ring.mule_l2[idx % len(ring.mule_l2)]
+                    t_l2 = t_cur + self._hop_delay_us(fast=(self._days <= 14))
+                    self._add_event(
+                        PlannedHop(t_l2, theft.case_id, ring.mule_l1, l2, part, "P2P", "forward")
+                    )
+                    if (
+                        theft.follow_mode == "hold_some"
+                        and len(l1_splits) > 1
+                        and idx == len(l1_splits) - 1
+                    ):
+                        continue
+
+                    cur_holder = l2
+                    t_holder = t_l2
+                    # Optional second L2 hop on level 3 multi-L2 rings before cashout/shop.
+                    if (
+                        self._hops_max >= 3
+                        and len(ring.mule_l2) >= 2
+                        and (idx == 0 or float(self._rng.random()) < 0.45)
+                    ):
+                        next_l2 = ring.mule_l2[(idx + 1) % len(ring.mule_l2)]
+                        t_holder = t_holder + self._hop_delay_us(fast=True)
+                        self._add_event(
+                            PlannedHop(
+                                t_holder,
+                                theft.case_id,
+                                cur_holder,
+                                next_l2,
+                                part,
+                                "P2P",
+                                "forward",
+                            )
+                        )
+                        cur_holder = next_l2
 
             to_cashout = (
                 True if idx == 0 else (False if idx == 1 else float(self._rng.random()) < 0.55)
             )
             part_floor = self._split_min if part >= self._split_min else split_floor
+            first_hop_delay = self._hops_max == 1
             if to_cashout:
-                for chunk in _split_bounded(
-                    part, self._split_cap, self._rng, min_parts=1, floor=part_floor
-                ):
-                    t_co = t_holder + self._hop_delay_us(fast=True)
+                out_chunks = (
+                    _split_round_chunks(part, self._split_cap)
+                    if self._split_min == self._split_cap
+                    else _split_bounded(
+                        part, self._split_cap, self._rng, min_parts=1, floor=part_floor
+                    )
+                )
+                for chunk in out_chunks:
+                    t_co = t_holder + self._hop_delay_us(fast=not first_hop_delay)
                     self._add_event(
                         PlannedHop(
                             t_co, theft.case_id, cur_holder, ring.cashout, chunk, "P2P", "forward"
@@ -504,16 +612,24 @@ class GangPlanner:
                     )
             else:
                 shop = int(self._rng.choice(self._shop_candidates))
-                spend_pct = int(self._rng.integers(68, 98))
-                spend = (
-                    part
-                    if part <= part_floor
-                    else max(part_floor, (part * spend_pct // 100 // 100) * 100)
-                )
-                for chunk in _split_bounded(
-                    spend, self._split_cap, self._rng, min_parts=1, floor=part_floor
-                ):
-                    t_shop = t_holder + self._hop_delay_us(fast=True)
+                if self._split_min == self._split_cap and part == self._split_cap:
+                    shop_chunks = [part]
+                else:
+                    spend_pct = int(self._rng.integers(68, 98))
+                    spend = (
+                        part
+                        if part <= part_floor
+                        else max(part_floor, (part * spend_pct // 100 // 100) * 100)
+                    )
+                    shop_chunks = (
+                        _split_round_chunks(spend, self._split_cap)
+                        if self._split_min == self._split_cap
+                        else _split_bounded(
+                            spend, self._split_cap, self._rng, min_parts=1, floor=part_floor
+                        )
+                    )
+                for chunk in shop_chunks:
+                    t_shop = t_holder + self._hop_delay_us(fast=not first_hop_delay)
                     self._add_event(
                         PlannedHop(t_shop, theft.case_id, cur_holder, shop, chunk, "P2M", "forward")
                     )

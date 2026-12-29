@@ -27,6 +27,14 @@ class SimConfig:
     daily_txns_per_account: float
     p2m_share: float
     cashout_share: float
+    camouflage: float
+    delay_median_min: float
+    hops_min: int
+    hops_max: int
+    split_min_paise: int
+    split_cap_paise: int
+    mule_age_min_days: int | None = None
+    mule_age_max_days: int | None = None
     toy: bool = False
 
     def __post_init__(self) -> None:
@@ -38,6 +46,23 @@ class SimConfig:
             raise ValueError(f"days must be >= 1, got {self.days}")
         if self.n_accounts <= self.n_banks:
             raise ValueError("n_accounts must exceed n_banks")
+        if not 0.0 <= self.camouflage <= 1.0:
+            raise ValueError(f"camouflage must be in [0, 1], got {self.camouflage}")
+        if self.delay_median_min <= 0:
+            raise ValueError(f"delay_median_min must be > 0, got {self.delay_median_min}")
+        if not 1 <= self.hops_min <= self.hops_max:
+            raise ValueError(f"invalid hop bounds: {self.hops_min}..{self.hops_max}")
+        if not 0 < self.split_min_paise <= self.split_cap_paise:
+            raise ValueError(
+                f"invalid split bounds: {self.split_min_paise}..{self.split_cap_paise}"
+            )
+        if (self.mule_age_min_days is None) != (self.mule_age_max_days is None):
+            raise ValueError("mule_age_min_days and mule_age_max_days must both be set or null")
+        if self.mule_age_min_days is not None and self.mule_age_max_days is not None:
+            if not 0 <= self.mule_age_min_days <= self.mule_age_max_days:
+                raise ValueError(
+                    f"invalid mule age bounds: {self.mule_age_min_days}..{self.mule_age_max_days}"
+                )
 
     @classmethod
     def from_yaml(
