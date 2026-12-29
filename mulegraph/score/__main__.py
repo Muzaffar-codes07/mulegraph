@@ -1,8 +1,8 @@
 """python -m mulegraph.score --level 3 --seed 42
 
-Scores the test days with a trained model. Writes scores.parquet, and explanations.parquet with
-the reasons for the alerts, beside the dataset.
-Train the model first, with python -m mulegraph.models train.
+Scores the test days with MuleGraph and both baselines. Writes scores.parquet, and
+explanations.parquet with the reasons for the alerts, beside the dataset. Train the models first,
+with python -m mulegraph.models train.
 """
 
 import argparse
@@ -13,6 +13,8 @@ import mlflow
 from mulegraph.io import Meta
 from mulegraph.models.base import BaseScorer
 from mulegraph.models.hybrid import MuleGraphScorer
+from mulegraph.models.per_account import PerAccountScorer
+from mulegraph.models.rules import RulesScorer
 from mulegraph.score.hourly import write_scores
 
 
@@ -24,9 +26,15 @@ def score(folder: Path, run_id: str | None = None) -> None:
 
 
 def load_scorers(run_id: str) -> list[BaseScorer]:
-    """The trained models of a run. The two baselines join this list with #41 and #42."""
-    model = mlflow.artifacts.download_artifacts(run_id=run_id, artifact_path="model")
-    return [MuleGraphScorer.load(Path(model))]
+    """All three methods. MuleGraph and the per-account baseline come from the same run."""
+    files = Path(mlflow.artifacts.download_artifacts(run_id=run_id, artifact_path="model"))
+    if not (files / "per_account.json").exists():
+        raise SystemExit(
+            f"Run {run_id} has no per-account baseline, "
+            "because it was trained before the baseline was added.\n"
+            "Train again: python -m mulegraph.models train"
+        )
+    return [MuleGraphScorer.load(files), PerAccountScorer.load(files), RulesScorer()]
 
 
 def _newest_run(folder: Path) -> str:

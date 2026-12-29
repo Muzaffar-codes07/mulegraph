@@ -1,4 +1,5 @@
 import json
+import shutil
 from dataclasses import replace
 from pathlib import Path
 
@@ -10,9 +11,11 @@ from mulegraph.days import DAY_1
 from mulegraph.eval.data import LabelledData
 from mulegraph.eval.split import split_rings
 from mulegraph.features import account_features
+from mulegraph.io import write_table
 from mulegraph.models import __main__ as command
 from mulegraph.models.graphsage import load_settings
 from mulegraph.models.hybrid import MuleGraphScorer
+from mulegraph.models.per_account import PerAccountScorer
 from mulegraph.truth import ACCOUNTS_TRUTH
 
 QUICK = replace(load_settings(), max_epochs=3)
@@ -27,7 +30,7 @@ def data(dataset) -> LabelledData:
 def truth(dataset) -> pd.DataFrame:
     """The answers, with the part that each mule's ring belongs to."""
     table = pd.read_parquet(dataset / ACCOUNTS_TRUTH.filename)
-    part = {ring: part for part, rings in split_rings(table, seed=42).items() for ring in rings}
+    part = {ring: part for part, rings in split_rings(table, n_days=12).items() for ring in rings}
     return table.assign(part=table["ring_id"].map(part)).set_index("account_id")
 
 
@@ -47,11 +50,13 @@ def test_a_model_is_never_trained_on_the_test_days(data):
         data.training("test")
 
 
-@pytest.mark.parametrize("part", ["train", "validation"])
-def test_labels_are_true_and_say_nothing_about_other_rings(data, truth, part):
+@pytest.mark.parametrize(
+    ("part", "seen"), [("train", {"train"}), ("validation", {"train", "validation"})]
+)
+def test_labels_are_true_and_say_nothing_about_other_rings(data, truth, part, seen):
     cp = data.training(part)[-1]
     started = truth[truth["first_scam_in_at"] <= cp.ts]
-    assert set(started["part"]) == {"train", "validation", "test"}
+    assert set(started["part"]) == seen
     assert set(cp.labels.index[cp.labels == 1]) == set(started.index[started["part"] == part])
     no_label = cp.features.index.difference(cp.labels.index)
     assert (truth["role"][no_label] == "mule_l1").all()
@@ -91,6 +96,20 @@ def test_perfect_scores_get_perfect_numbers(data, truth, part):
     assert found["caught_24h"] == 1
     hours = {"validation": (day(6), day(8)), "test": (day(8), day(12))}[part]
     assert oracle.seen == list(pd.date_range(*hours, freq="h")[1:])
+
+
+def test_a_late_mule_of_an_earlier_ring_does_not_count(dataset, truth, tmp_path):
+    """Its ring started in the training days, so the test must not ask who caught it."""
+    folder = shutil.copytree(dataset, tmp_path / "copy")
+    # Equal scores are queued by account ID, so the last one gets no alert on its first day.
+    late = truth.index[truth["part"] == "train"].max()
+    table = pd.read_parquet(folder / ACCOUNTS_TRUTH.filename)
+    table.loc[table["account_id"] == late, "first_scam_in_at"] = day(8) + pd.Timedelta("1h")
+    write_table(table, folder, ACCOUNTS_TRUTH)
+    oracle = Oracle(truth[truth["part"] == "test"], right=True)
+    found = LabelledData(folder).evaluate(oracle, "test")
+    assert found["pr_auc"] == 1
+    assert found["caught_24h"] == 1
 
 
 def test_wrong_scores_get_poor_numbers(data, truth):
@@ -136,6 +155,18 @@ def test_a_run_is_logged_and_repeats(dataset, quick_command, tmp_path):
     assert first.data.tags["git_commit"]
     files = mlflow.artifacts.download_artifacts(run_id=first.info.run_id, dst_path=str(tmp_path))
     assert MuleGraphScorer.load(Path(files) / "model").settings == QUICK
+
+
+def test_the_run_also_has_the_per_account_baseline(data, dataset, quick_command):
+    """Trained on all training checkpoints, not only on the later ones like MuleGraph's XGBoost."""
+    quick_command(["train", "--data", str(dataset)])
+    run_id = runs()[0].info.run_id
+    files = mlflow.artifacts.download_artifacts(run_id=run_id, artifact_path="model")
+    expected = PerAccountScorer()
+    expected.fit(data.training("train"), data.training("validation"))
+    cp = data.checkpoint(day(12))
+    found = PerAccountScorer.load(Path(files)).score(cp)
+    pd.testing.assert_series_equal(found, expected.score(cp), check_exact=True)
 
 
 def test_the_test_days_are_only_scored_when_asked(dataset, quick_command):

@@ -72,10 +72,22 @@ def test_open_salaried_and_elderly_accounts_get_paid() -> None:
 
     for persona, channel in (("salaried", "SALARY"), ("elderly", "PENSION")):
         group = accounts[(accounts["persona"] == persona) & (~accounts.index.isin(mules))]
+        # Exclude innocent silent accounts that stay quiet past day `day` before waking up (#153).
+        first_seen = (
+            pd.concat(
+                [
+                    pay.groupby("src_account")["ts"].min(),
+                    pay.groupby("dst_account")["ts"].min(),
+                ]
+            )
+            .groupby(level=0)
+            .min()
+        )
         paid = pay[pay["channel"] == channel]
         for day in (1, 31):
             day_cutoff = DAY_1 + pd.Timedelta(days=day - 1)
-            expected_open = set(group[group["opened_at"] <= day_cutoff].index)
+            active = first_seen[first_seen <= DAY_1 + pd.Timedelta(days=day)].index
+            expected_open = set(group[group["opened_at"] <= day_cutoff].index) & set(active)
             got_paid = set(paid[paid["day"] == day]["dst_account"])
             assert expected_open <= got_paid, f"missing {channel} on day {day}"
 

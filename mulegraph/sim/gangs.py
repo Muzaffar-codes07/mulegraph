@@ -61,7 +61,10 @@ def _split_bounded(
     if total <= cap and (min_parts <= 1 or total < 2 * floor):
         return [total]
     max_k = max(1, total // floor)
-    k = max(min(min_parts, max_k), (total + cap - 1) // cap)
+    min_k = max(min(min_parts, max_k), (total + cap - 1) // cap)
+    k = min_k
+    if max_k > min_k and total >= 2 * floor:
+        k = int(rng.integers(min_k, min(max_k, min_k + 2) + 1))
     base = (total // k // 100) * 100
     parts = [base] * k
     rem = total - base * k
@@ -77,8 +80,8 @@ def _split_bounded(
                 parts[i] += rem
                 break
     part_floor = min(floor, min(parts))
-    # Jitter pairs within [part_floor, cap] so splits look uneven without tiny fragments.
-    for _ in range(k):
+    # Jitter pairs widely within [part_floor, cap] so split sizes look irregular.
+    for _ in range(3 * k):
         i, j = int(rng.integers(0, k)), int(rng.integers(0, k))
         if i == j:
             continue
@@ -87,6 +90,7 @@ def _split_bounded(
             shift = int(rng.integers(1, room // 100 + 1)) * 100
             parts[i] -= shift
             parts[j] += shift
+    rng.shuffle(parts)
     return [p for p in parts if p >= 100]
 
 
@@ -208,7 +212,7 @@ class GangPlanner:
         else:
             day_splits = split_days(days)
             test_start = day_splits["test"][0]
-            late_start = max(test_start, days - 3)
+            late_start = max(test_start, days - 4)
             n_late = max(1, n_rings // 3)
             early_days = rng.integers(2, max(3, test_start), size=n_rings - n_late)
             late_days = rng.integers(test_start, late_start + 1, size=n_late)
@@ -250,6 +254,8 @@ class GangPlanner:
                 # Count account age back from the day of recruitment, not from Day 1.
                 pop.opened_at_us[m_idx] = recruited_us - age_days * DAY_US
                 bal_lo, bal_hi = SOURCE_INIT_BALANCE_PAISE[src_type]
+                if src_type == "sold" and s_day >= 8 and float(rng.random()) < 0.45:
+                    bal_lo, bal_hi = 200_000, 2_000_000
                 pop.initial_balances[m_idx] = (
                     int(rng.integers(bal_lo // 100, bal_hi // 100 + 1)) * 100
                 )
@@ -322,13 +328,18 @@ class GangPlanner:
                     n_pay, lo, hi = int(self._rng.integers(2, 5)), 200_000, 2_500_000
 
                 for p_i in range(n_pay):
-                    p_day = min(self._days, day + (p_i if ring.scam_type == "investment" else 0))
-                    hour = 10 + (r_idx * 2 + c_idx + p_i) % 9
+                    offset_days = (
+                        int(self._rng.integers(p_i, p_i + 2))
+                        if p_i > 0 and ring.scam_type == "investment"
+                        else 0
+                    )
+                    p_day = min(self._days, day + offset_days)
+                    hour = int(self._rng.integers(9, 21))
                     ts_us = (
                         self._start_us
                         + (p_day - 1) * DAY_US
                         + hour * HOUR_US
-                        + int(self._rng.integers(60, 3200)) * 1_000_000
+                        + int(self._rng.integers(60, 3540)) * 1_000_000
                     )
                     amt = int(self._rng.integers(lo // 100, hi // 100 + 1)) * 100
                     self._add_event(
@@ -404,8 +415,13 @@ class GangPlanner:
             if fast
             else min(self._delay_med, 240 if self._days <= 14 else self._delay_med)
         )
+        # Wider log-normal spread makes dwell times irregular across hops (#153).
         mins = float(
-            np.clip(np.exp(self._rng.normal(np.log(max(5, med)), 0.55)), 5.0, max(30.0, med * 2.5))
+            np.clip(
+                np.exp(self._rng.normal(np.log(max(5, med)), 0.80)),
+                10.0,
+                max(60.0, med * 3.0),
+            )
         )
         return int(round(mins * 60)) * 1_000_000
 
@@ -414,13 +430,24 @@ class GangPlanner:
         if actual_amt < 1_000:
             return
         ring = self.rings[theft.ring_idx]
-        fwd = actual_amt if theft.follow_mode == "full" else (actual_amt * 80 // 100 // 100) * 100
+        hold_ratio = int(self._rng.integers(68, 90))
+        fwd = (
+            actual_amt
+            if theft.follow_mode == "full"
+            else (actual_amt * hold_ratio // 100 // 100) * 100
+        )
+        min_l1_parts = max(2, len(ring.mule_l2))
+        split_floor = (
+            self._split_min
+            if (theft.scam_type != "job" or fwd // self._split_min >= min_l1_parts)
+            else min(self._split_min, 100_000)
+        )
         l1_splits = _split_bounded(
             fwd,
             self._split_cap,
             self._rng,
-            min_parts=max(2, len(ring.mule_l2)),
-            floor=self._split_min,
+            min_parts=min_l1_parts,
+            floor=split_floor,
         )
         t_cur = theft.ts_us
 
@@ -440,7 +467,7 @@ class GangPlanner:
             # Optional second L2 hop on multi-L2 rings before cashout/shop spend.
             cur_holder = l2
             t_holder = t_l2
-            if len(ring.mule_l2) >= 2 and idx % 3 == 0:
+            if len(ring.mule_l2) >= 2 and (idx == 0 or float(self._rng.random()) < 0.45):
                 next_l2 = ring.mule_l2[(idx + 1) % len(ring.mule_l2)]
                 t_holder = t_holder + self._hop_delay_us(fast=True)
                 self._add_event(
@@ -448,9 +475,13 @@ class GangPlanner:
                 )
                 cur_holder = next_l2
 
-            if idx % 2 == 0:
+            to_cashout = (
+                True if idx == 0 else (False if idx == 1 else float(self._rng.random()) < 0.55)
+            )
+            part_floor = self._split_min if part >= self._split_min else split_floor
+            if to_cashout:
                 for chunk in _split_bounded(
-                    part, self._split_cap, self._rng, min_parts=1, floor=self._split_min
+                    part, self._split_cap, self._rng, min_parts=1, floor=part_floor
                 ):
                     t_co = t_holder + self._hop_delay_us(fast=True)
                     self._add_event(
@@ -473,13 +504,14 @@ class GangPlanner:
                     )
             else:
                 shop = int(self._rng.choice(self._shop_candidates))
+                spend_pct = int(self._rng.integers(68, 98))
                 spend = (
                     part
-                    if part <= self._split_min
-                    else max(self._split_min, (part * 80 // 100 // 100) * 100)
+                    if part <= part_floor
+                    else max(part_floor, (part * spend_pct // 100 // 100) * 100)
                 )
                 for chunk in _split_bounded(
-                    spend, self._split_cap, self._rng, min_parts=1, floor=self._split_min
+                    spend, self._split_cap, self._rng, min_parts=1, floor=part_floor
                 ):
                     t_shop = t_holder + self._hop_delay_us(fast=True)
                     self._add_event(

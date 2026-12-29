@@ -1,6 +1,7 @@
 """python -m mulegraph.models train --level 3 --seed 42
 
-Trains MuleGraph on one dataset and logs the run in MLflow. To see the runs: mlflow ui
+Trains MuleGraph and the per-account baseline on one dataset, and logs both in one MLflow run.
+The results it prints are MuleGraph's. To see the runs: mlflow ui
 """
 
 import argparse
@@ -15,6 +16,7 @@ import yaml
 from mulegraph.eval.data import LabelledData
 from mulegraph.models.boosting import CONFIG
 from mulegraph.models.hybrid import MuleGraphScorer
+from mulegraph.models.per_account import PerAccountScorer
 
 TOO_GOOD = 0.98
 
@@ -39,12 +41,16 @@ def train(folder: Path, test: bool = False) -> None:
         settings = yaml.safe_load(CONFIG.read_text(encoding="utf-8"))
         mlflow.log_params(pd.json_normalize(settings).iloc[0].to_dict())
 
-        scorer = MuleGraphScorer()
-        scorer.fit(data.training("train"), data.training("validation"))
+        train_set, val_set = data.training("train"), data.training("validation")
+        scorer, baseline = MuleGraphScorer(), PerAccountScorer()
+        scorer.fit(train_set, val_set)
+        baseline.fit(train_set, val_set)
+        del train_set, val_set  # about 1 GB at full size, and scoring needs the room
         for epoch, pr_auc in enumerate(scorer.network_history):
             mlflow.log_metric("network_pr_auc", pr_auc, step=epoch)
         with tempfile.TemporaryDirectory() as model:
             scorer.save(Path(model))
+            baseline.save(Path(model))
             mlflow.log_artifacts(model, "model")
 
         for part in ["validation", "test"] if test else ["validation"]:
@@ -74,7 +80,7 @@ def _git_commit() -> str:
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="python -m mulegraph.models")
     commands = parser.add_subparsers(required=True)
-    command = commands.add_parser("train", help="train MuleGraph and log the run in MLflow")
+    command = commands.add_parser("train", help="train both models and log the run in MLflow")
     command.add_argument("--level", type=int, default=3)
     command.add_argument("--seed", type=int, default=42)
     command.add_argument("--data", type=Path, help="another dataset folder, such as the toy one")

@@ -24,6 +24,8 @@ def write_scores(folder: Path, scorers: Sequence[BaseScorer], run_id: str) -> Pa
 
     The scores file also stores run_id. If something fails, both old files stay.
     """
+    if not scorers:
+        raise ValueError("scoring needs at least one model")
     data = read_dataset(folder)
     start, end = pd.Timestamp(data.meta.start_ts), pd.Timestamp(data.meta.end_ts)
     if start != DAY_1:
@@ -36,20 +38,24 @@ def write_scores(folder: Path, scorers: Sequence[BaseScorer], run_id: str) -> Pa
     unfinished = path.with_suffix(".tmp")
     reasons = [QueueReasons(scorer) for scorer in scorers]
     schema = SCORES.schema.with_metadata({"run_id": run_id})
-    with pq.ParquetWriter(unfinished, schema) as file:
-        for ts in _test_hours((end - start).days):
-            cp = Checkpoint(
-                ts,
-                account_features(payments, data.accounts, ts),
-                snapshot(payments, data.accounts, ts),
-            )
-            for model in reasons:
-                rows = _rows(model.scorer, cp)
-                file.write_table(pa.Table.from_pandas(rows, schema=schema, preserve_index=False))
-                model.add(cp, rows)
-    found = pd.concat([table for model in reasons for table in model.found])
-    write_table(found, folder, EXPLANATIONS)
-    return unfinished.replace(path)
+    try:
+        with pq.ParquetWriter(unfinished, schema) as file:
+            for ts in _test_hours((end - start).days):
+                cp = Checkpoint(
+                    ts,
+                    account_features(payments, data.accounts, ts),
+                    snapshot(payments, data.accounts, ts),
+                )
+                for model in reasons:
+                    rows = _rows(model.scorer, cp)
+                    table = pa.Table.from_pandas(rows, schema=schema, preserve_index=False)
+                    file.write_table(table)
+                    model.add(cp, rows)
+        found = pd.concat([table for model in reasons for table in model.found])
+        write_table(found, folder, EXPLANATIONS)
+        return unfinished.replace(path)
+    finally:
+        unfinished.unlink(missing_ok=True)  # only still there if something went wrong
 
 
 def _test_hours(n_days: int) -> pd.DatetimeIndex:

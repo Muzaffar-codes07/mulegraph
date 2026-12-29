@@ -14,6 +14,7 @@ from mulegraph.eval.data import LabelledData
 from mulegraph.models import __main__ as training
 from mulegraph.models.graphsage import load_settings
 from mulegraph.models.hybrid import MuleGraphScorer
+from mulegraph.models.per_account import PerAccountScorer
 from mulegraph.models.rules import RulesScorer
 from mulegraph.score import __main__ as command
 from mulegraph.score.hourly import write_scores
@@ -100,6 +101,12 @@ def test_bad_scores_are_refused_and_the_old_files_stay(folder, monkeypatch, spoi
     with pytest.raises(ValueError, match="rules.*2026-06-13"):
         write_scores(folder, [model], run_id="new")
     assert [path.read_bytes() for path in old] == [b"old", b"old"]
+    assert not (folder / "scores.tmp").exists()
+
+
+def test_no_models_gives_a_clear_message(folder):
+    with pytest.raises(ValueError, match="at least one model"):
+        write_scores(folder, [], run_id="abc")
 
 
 @pytest.fixture
@@ -127,13 +134,14 @@ def test_the_command_scores_with_the_newest_run_or_the_one_asked_for(folder, dat
     command.main(["--data", str(folder)])
     assert run_id_in(folder) == new
     scores = io.read_table(folder, io.SCORES)
-    assert set(scores["model"]) == {"mulegraph"}
-
-    files = mlflow.artifacts.download_artifacts(run_id=new, artifact_path="model")
-    model = MuleGraphScorer.load(Path(files))
-    last = scores[scores["checkpoint_ts"] == TEST_HOURS[-1]].set_index("account_id")["score"]
-    expected = model.score(LabelledData(dataset).checkpoint(TEST_HOURS[-1]))
-    pd.testing.assert_series_equal(last, expected.astype("float32"), check_names=False)
+    files = Path(mlflow.artifacts.download_artifacts(run_id=new, artifact_path="model"))
+    models = [MuleGraphScorer.load(files), PerAccountScorer.load(files), RulesScorer()]
+    assert set(scores["model"]) == {model.name for model in models} == set(io.MODELS)
+    last = scores[scores["checkpoint_ts"] == TEST_HOURS[-1]].set_index(["model", "account_id"])
+    cp = LabelledData(dataset).checkpoint(TEST_HOURS[-1])
+    for model in models:
+        expected = model.score(cp).astype("float32")
+        pd.testing.assert_series_equal(last["score"][model.name], expected, check_names=False)
 
     command.main(["--data", str(folder), "--run", old])
     assert run_id_in(folder) == old
@@ -143,6 +151,14 @@ def test_a_run_on_other_data_is_not_used(folder, trained):
     meta = json.loads((folder / "meta.json").read_text(encoding="utf-8"))
     meta["git_commit"] = "fff9999"
     (folder / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
+    with pytest.raises(SystemExit, match="mulegraph.models train"):
+        command.main(["--data", str(folder)])
+    assert not (folder / "scores.parquet").exists()
+
+
+def test_a_run_from_before_the_baseline_was_saved_says_what_to_do(folder, trained, tmp_path):
+    [stored] = tmp_path.glob(f"mlruns/**/{trained[-1]}/**/per_account.json")
+    stored.unlink()
     with pytest.raises(SystemExit, match="mulegraph.models train"):
         command.main(["--data", str(folder)])
     assert not (folder / "scores.parquet").exists()
