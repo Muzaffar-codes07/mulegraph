@@ -11,7 +11,7 @@ from sklearn.metrics import average_precision_score
 from mulegraph.days import DAY_1, day_bounds
 from mulegraph.eval.labels import MULE_ROLES, labels_at
 from mulegraph.eval.metrics import caught_within, first_alerts
-from mulegraph.eval.split import left_out, split_days
+from mulegraph.eval.split import from_earlier_parts, left_out, split_days
 from mulegraph.features import account_features
 from mulegraph.features.graph import snapshot
 from mulegraph.io import read_dataset, read_table
@@ -50,12 +50,17 @@ class LabelledData:
             snapshot(self.payments, self.accounts, ts),
         )
 
-    def evaluate(self, scorer: BaseScorer, part: str) -> dict[str, float]:
+    def evaluate(self, scorer: BaseScorer, part: str, budget: int = 50) -> dict[str, float]:
         """Score every hour of a part and compare with the answers.
 
         pr_auc: over every account that counts, at every hour.
         mule_share: the share of mules among them, which is the PR-AUC of random scores.
         caught_24h: see caught_within(), for the mules whose first scam money came in this part.
+
+        budget: the places in the alert queue each day. The queue starts empty on the first day of
+        the part, so mules of earlier rings would fill it first and a small queue would only
+        measure that backlog. They are taken out, as if they had been dealt with before (#165).
+        Rings that start later stay in: an alert on one is still a wrong alert.
         """
         scores, labels = [], []
         times = self._times(part, "h")
@@ -72,7 +77,9 @@ class LabelledData:
             & (self._truth["first_scam_in_at"] > day_bounds(self._days(part)[0], self.n_days)[0])
         ]
         first_scam_in = mules.set_index("account_id")["first_scam_in_at"]
-        alerts = first_alerts(pd.concat(scores, ignore_index=True))
+        queued = pd.concat(scores, ignore_index=True)
+        dealt_with = from_earlier_parts(self._truth, part, self.n_days)
+        alerts = first_alerts(queued[~queued["account_id"].isin(dealt_with)], budget)
         return {
             "pr_auc": float(average_precision_score(answers["label"], answers["score"])),
             "mule_share": float(answers["label"].mean()),

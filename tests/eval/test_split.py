@@ -2,7 +2,7 @@ import pandas as pd
 import pytest
 
 from mulegraph.days import DAY_1
-from mulegraph.eval.split import PARTS, left_out, split_days, split_rings
+from mulegraph.eval.split import PARTS, from_earlier_parts, left_out, split_days, split_rings
 
 
 def truth(first_days: list[float]) -> pd.DataFrame:
@@ -68,6 +68,18 @@ def test_a_ring_that_never_received_scam_money_is_in_no_part(part):
 
 
 @pytest.mark.parametrize(
+    ("part", "earlier"),
+    [("train", set()), ("validation", {"R000"}), ("test", {"R000", "R001"})],
+)
+def test_only_rings_of_earlier_parts_were_there_before(part, earlier):
+    """The rings start in training, validation and the test. The last one never does."""
+    accounts = truth([12.5, 27.5, 40.5, 1])
+    accounts.loc[accounts["ring_id"] == "R003", "first_scam_in_at"] = pd.NaT
+    expected = set(accounts.loc[accounts["ring_id"].isin(earlier), "account_id"])
+    assert from_earlier_parts(accounts, part) == expected
+
+
+@pytest.mark.parametrize(
     ("first_days", "missing"),
     [([27.5, 40.5], "train"), ([12.5, 40.5], "validation"), ([12.5, 27.5], "test")],
 )
@@ -79,6 +91,8 @@ def test_every_part_needs_a_ring(first_days, missing):
 def test_an_unknown_part_is_rejected():
     with pytest.raises(ValueError, match="val"):
         left_out(truth([12.5, 27.5, 40.5]), "val")
+    with pytest.raises(ValueError, match="val"):
+        from_earlier_parts(truth([12.5, 27.5, 40.5]), "val")
 
 
 @pytest.mark.parametrize(

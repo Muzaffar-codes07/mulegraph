@@ -42,8 +42,20 @@ def split_rings(accounts_truth: pd.DataFrame, n_days: int = N_DAYS) -> dict[str,
 
 def left_out(accounts_truth: pd.DataFrame, part: str, n_days: int = N_DAYS) -> set[str]:
     """Accounts to take out of the labels in one part. Accounts in no ring always stay."""
-    if part not in PARTS:
-        raise ValueError(f"part must be one of {PARTS}, not {part!r}")
+    _check(part)
     ring = accounts_truth["ring_id"]
     drop = ring.notna() & ~ring.isin(split_rings(accounts_truth, n_days)[part])
     return set(accounts_truth.loc[drop, "account_id"])
+
+
+def from_earlier_parts(accounts_truth: pd.DataFrame, part: str, n_days: int = N_DAYS) -> set[str]:
+    """Accounts of the rings that started before the days of this part."""
+    _check(part)
+    rings = split_rings(accounts_truth, n_days)
+    earlier = set().union(*(rings[name] for name in PARTS[: PARTS.index(part)]))
+    return set(accounts_truth.loc[accounts_truth["ring_id"].isin(earlier), "account_id"])
+
+
+def _check(part: str) -> None:
+    if part not in PARTS:
+        raise ValueError(f"part must be one of {PARTS}, not {part!r}")
