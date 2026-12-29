@@ -312,6 +312,7 @@ All simulator output is Parquet. Postgres mirrors what the app needs.
 - **Recall at budget:** report it two ways:
   - *caught within 24 hours of first scam money*. This is the main number, and it separates methods even when the total number of reviews is large.
   - *caught by the end of the test period*.
+- **Gangs from before the measured days** are taken out of the queue when we measure, as if they had already been dealt with. The measured queue starts empty, so they would otherwise fill it first, and a small queue would only show how long that takes. PR-AUC leaves them out too. Accounts of gangs that start later stay in.
 
 **E2 training [call]**
 - Each method is retrained on each level (a fair "can it learn harder patterns" test).

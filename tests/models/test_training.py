@@ -111,6 +111,38 @@ def test_a_late_mule_of_an_earlier_ring_does_not_count(dataset, truth, tmp_path)
     assert found["caught_24h"] == 1
 
 
+class Ranked:
+    """Scores a mule of one part 1 once it has scam money, and rings of `above` always 2."""
+
+    name = "mulegraph"
+
+    def __init__(self, truth: pd.DataFrame, part: str, above: set[str]):
+        self.since = truth["first_scam_in_at"].where(truth["part"] == part)
+        self.above = 2.0 * truth["part"].isin(above)
+
+    def score(self, cp) -> pd.Series:
+        return (self.above + (self.since <= cp.ts)).reindex(cp.features.index)
+
+
+@pytest.mark.parametrize(
+    ("part", "earlier"), [("validation", {"train"}), ("test", {"train", "validation"})]
+)
+def test_mules_of_earlier_rings_take_no_places_in_the_queue(data, truth, part, earlier):
+    """They score higher, and there are more of them than places."""
+    budget = int((truth["part"] == part).sum())
+    assert truth["part"].isin(earlier).sum() > budget
+    found = data.evaluate(Ranked(truth, part, above=earlier), part, budget)
+    assert found["caught_24h"] == 1
+
+
+def test_accounts_of_later_rings_do_take_places(data, truth):
+    """They are ordinary accounts so far, so an alert on one is a wrong alert."""
+    scorer = Ranked(truth, "validation", above={"test"})
+    places = int((truth["part"] == "test").sum())
+    assert data.evaluate(scorer, "validation", budget=places // 2)["caught_24h"] == 0
+    assert data.evaluate(scorer, "validation", budget=2 * places)["caught_24h"] == 1
+
+
 def test_wrong_scores_get_poor_numbers(data, truth):
     found = data.evaluate(Oracle(truth, right=False), "test")
     # PR-AUC can't go far below the share of mules, which is what random scores get.
