@@ -20,6 +20,8 @@ from mulegraph.models.base import BaseScorer, Checkpoint
 
 def write_scores(folder: Path, scorers: Sequence[BaseScorer], run_id: str) -> Path:
     """Write scores.parquet into a dataset folder. The file also stores run_id."""
+    if not scorers:
+        raise ValueError("scoring needs at least one model")
     data = read_dataset(folder)
     start, end = pd.Timestamp(data.meta.start_ts), pd.Timestamp(data.meta.end_ts)
     if start != DAY_1:
@@ -31,16 +33,19 @@ def write_scores(folder: Path, scorers: Sequence[BaseScorer], run_id: str) -> Pa
     path = folder / SCORES.filename
     unfinished = path.with_suffix(".tmp")
     schema = SCORES.schema.with_metadata({"run_id": run_id})
-    with pq.ParquetWriter(unfinished, schema) as file:
-        for ts in _test_hours((end - start).days):
-            cp = Checkpoint(
-                ts,
-                account_features(payments, data.accounts, ts),
-                snapshot(payments, data.accounts, ts),
-            )
-            rows = pd.concat([_rows(scorer, cp) for scorer in scorers])
-            file.write_table(pa.Table.from_pandas(rows, schema=schema, preserve_index=False))
-    return unfinished.replace(path)
+    try:
+        with pq.ParquetWriter(unfinished, schema) as file:
+            for ts in _test_hours((end - start).days):
+                cp = Checkpoint(
+                    ts,
+                    account_features(payments, data.accounts, ts),
+                    snapshot(payments, data.accounts, ts),
+                )
+                rows = pd.concat([_rows(scorer, cp) for scorer in scorers])
+                file.write_table(pa.Table.from_pandas(rows, schema=schema, preserve_index=False))
+        return unfinished.replace(path)
+    finally:
+        unfinished.unlink(missing_ok=True)  # only still there if something went wrong
 
 
 def _test_hours(n_days: int) -> pd.DatetimeIndex:
