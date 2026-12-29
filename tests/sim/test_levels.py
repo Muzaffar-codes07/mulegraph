@@ -10,8 +10,8 @@ from mulegraph.eval.labels import MULE_ROLES
 from mulegraph.sim import SimConfig, World
 
 
-def _measure_level(level: int) -> dict[str, float]:
-    cfg = SimConfig.for_level(level, seed=42, n_accounts=1_500, n_banks=8, days=45)
+def _measure_level(level: int, seed: int = 42, n_accounts: int = 4_000) -> dict[str, float]:
+    cfg = SimConfig.for_level(level, seed=seed, n_accounts=n_accounts, n_banks=8, days=45)
     out = World(cfg).run()
     end_ts = DAY_1 + pd.Timedelta(days=cfg.days)
 
@@ -51,41 +51,53 @@ def _measure_level(level: int) -> dict[str, float]:
                 / peer_rate[str(row.persona)]
             )
 
-    # 2. Forwarding delay (L1 first forward minus first theft per case, in minutes).
+    # 2. Forwarding delay across all hops (each mule forward minus its earliest scam inflow).
     scam_pay = pay[pay["scam_case_id"].notna()].copy()
     scam_pay["src_role"] = scam_pay["src_account"].map(roles)
-    thefts = scam_pay[scam_pay["src_role"] == "victim"]
-    l1_fwd = scam_pay[scam_pay["src_role"] == "mule_l1"]
-    first_theft = thefts.groupby("scam_case_id")["ts"].min()
-    first_fwd = l1_fwd.groupby("scam_case_id")["ts"].min()
-    joined = pd.concat([first_theft.rename("t0"), first_fwd.rename("t1")], axis=1).dropna()
-    delays_min = ((joined["t1"] - joined["t0"]) / pd.Timedelta(minutes=1)).to_numpy()
+    first_in = (
+        scam_pay.groupby(["scam_case_id", "dst_account"])["ts"]
+        .min()
+        .rename("arrived")
+        .reset_index()
+        .rename(columns={"dst_account": "src_account"})
+    )
+    forwards = scam_pay[scam_pay["src_role"] != "victim"].merge(
+        first_in, on=["scam_case_id", "src_account"], how="inner"
+    )
+    all_delays_min = ((forwards["ts"] - forwards["arrived"]) / pd.Timedelta(minutes=1)).to_numpy()
 
-    # 3. Hops from L1 to cash-out (edges per forwarded branch to cashout or P2M shop).
-    l1_to_terminal_hops: list[int] = []
+    # 3. Hops from first scam receiver to cashout / P2M shop.
+    hop_counts: list[int] = []
     for _, grp in scam_pay.groupby("scam_case_id"):
-        fwd = grp[grp["src_role"] != "victim"].sort_values(["ts", "txn_id"])
+        ordered = grp.sort_values(["ts", "txn_id"])
         depth: dict[str, int] = {}
-        for row in fwd.itertuples(index=False):
-            d_src = 0 if row.src_role == "mule_l1" else depth.get(row.src_account, 1)
-            d_dst = d_src + 1
-            if row.dst_account not in depth:
-                depth[row.dst_account] = d_dst
-            if row.channel == "P2M" or roles.get(row.dst_account) == "cashout":
-                l1_to_terminal_hops.append(d_dst)
+        for row in ordered.itertuples(index=False):
+            if row.src_role == "victim":
+                depth.setdefault(row.dst_account, 0)
+            else:
+                d_src = depth.get(row.src_account, 0)
+                d_dst = d_src + 1
+                depth.setdefault(row.dst_account, d_dst)
+                if row.channel == "P2M" or roles.get(row.dst_account) == "cashout":
+                    hop_counts.append(d_dst)
 
-    # 4. Forwarding split sizes (paise, excluding victim thefts).
-    forwards = scam_pay[scam_pay["src_role"] != "victim"]
-
-    # 5. Mule account age at recruitment (days).
+    # 4. Mule account age at recruitment (days) and active mules receiving scam money.
     ages_days = ((mules["recruited_at"] - mules["opened_at"]) / pd.Timedelta(days=1)).to_numpy()
+    active_mules = int(
+        scam_pay.loc[
+            scam_pay["dst_account"].isin(set(mules["account_id"])), "dst_account"
+        ].nunique()
+    )
 
     return {
         "camouflage": float(np.mean(cam_ratios)),
-        "delay_min": float(np.median(delays_min)),
-        "hops": float(np.mean(l1_to_terminal_hops)),
+        "delay_min": float(np.median(all_delays_min)),
+        "hops": float(np.mean(hop_counts)),
         "split_paise": float(forwards["amount_paise"].median()),
         "mule_age_days": float(np.median(ages_days)),
+        "mule_age_max": float(np.max(ages_days)),
+        "active_mules": float(active_mules),
+        "total_mules": float(len(mules)),
     }
 
 
@@ -104,17 +116,32 @@ def test_all_five_level_configs_load() -> None:
 
 
 def test_dial_monotonic() -> None:
-    metrics = [_measure_level(level) for level in range(1, 6)]
+    cfgs = {level: SimConfig.for_level(level, seed=42) for level in range(1, 6)}
+    metrics = {level: _measure_level(level) for level in range(1, 6)}
 
-    cam = [m["camouflage"] for m in metrics]
-    delay = [m["delay_min"] for m in metrics]
-    hops = [m["hops"] for m in metrics]
-    split = [m["split_paise"] for m in metrics]
-    age = [m["mule_age_days"] for m in metrics]
+    cam = [metrics[i]["camouflage"] for i in range(1, 6)]
+    delay = [metrics[i]["delay_min"] for i in range(1, 6)]
+    hops = [metrics[i]["hops"] for i in range(1, 6)]
+    split = [metrics[i]["split_paise"] for i in range(1, 6)]
+    age = [metrics[i]["mule_age_days"] for i in range(1, 6)]
 
     for i in range(4):
-        assert cam[i] < cam[i + 1], f"camouflage not rising at level {i + 1}->{i + 2}: {cam}"
-        assert delay[i] < delay[i + 1], f"delay not rising at level {i + 1}->{i + 2}: {delay}"
-        assert hops[i] < hops[i + 1], f"hops not rising at level {i + 1}->{i + 2}: {hops}"
-        assert split[i] > split[i + 1], f"split not falling at level {i + 1}->{i + 2}: {split}"
-        assert age[i] < age[i + 1], f"mule age not rising at level {i + 1}->{i + 2}: {age}"
+        assert cam[i] < cam[i + 1], f"camouflage not rising at {i + 1}->{i + 2}: {cam}"
+        assert delay[i] < delay[i + 1], f"delay not rising at {i + 1}->{i + 2}: {delay}"
+        assert hops[i] < hops[i + 1], f"hops not rising at {i + 1}->{i + 2}: {hops}"
+        assert split[i] > split[i + 1], f"split not falling at {i + 1}->{i + 2}: {split}"
+        assert age[i] < age[i + 1], f"mule age not rising at {i + 1}->{i + 2}: {age}"
+
+    # Verify each level is close to its YAML / #104 targets and active mules stay consistent.
+    for level in range(1, 6):
+        m, c = metrics[level], cfgs[level]
+        assert abs(m["camouflage"] - c.camouflage) <= 0.15, (level, m["camouflage"], c.camouflage)
+        assert c.hops_min - 0.1 <= m["hops"] <= c.hops_max + 0.1, (level, m["hops"])
+        assert m["active_mules"] >= 0.90 * m["total_mules"], (level, m["active_mules"])
+
+    assert metrics[1]["split_paise"] == cfgs[1].split_cap_paise
+    assert metrics[5]["split_paise"] <= cfgs[5].split_cap_paise
+    assert metrics[1]["mule_age_max"] <= cfgs[1].mule_age_max_days
+    assert metrics[2]["mule_age_max"] <= cfgs[2].mule_age_max_days
+    assert metrics[4]["mule_age_days"] >= cfgs[4].mule_age_min_days
+    assert metrics[5]["mule_age_days"] >= cfgs[5].mule_age_min_days

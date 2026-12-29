@@ -8,7 +8,6 @@ import pandas as pd
 from mulegraph.days import DAY_1, day_of
 from mulegraph.eval.labels import MULE_ROLES
 from mulegraph.sim import SimConfig, World
-from mulegraph.sim.gangs import LEVEL_SPLIT_MIN_PAISE
 from mulegraph.sim.ledger import TaintLedger
 from mulegraph.sim.personas import build_population
 
@@ -230,7 +229,7 @@ def test_job_scam_keeps_level3_floor_for_large_thefts_and_one_day_world_runs() -
     ledger = TaintLedger(pop.account_ids)
     planner = GangPlanner.create(pop, ledger, cfg.days, start_us, rng, level=3)
     job_ring_idx = next(i for i, r in enumerate(planner.rings) if r.scam_type == "job")
-    floor = LEVEL_SPLIT_MIN_PAISE[3]
+    floor = cfg.split_min_paise
 
     # Large job theft (>= 3 * ₹5,000) keeps all forward splits >= ₹5,000.
     big_hop = PlannedHop(

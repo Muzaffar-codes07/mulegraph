@@ -6,7 +6,6 @@ from mulegraph.days import day_of
 from mulegraph.eval.labels import MULE_ROLES
 from mulegraph.eval.split import split_days
 from mulegraph.sim import SimConfig, World
-from mulegraph.sim.gangs import LEVEL_SPLIT_CAP_PAISE, LEVEL_SPLIT_MIN_PAISE
 
 
 def test_layering_paths() -> None:
@@ -47,8 +46,8 @@ def test_layering_paths() -> None:
     assert (atm["dst_account"] == "CASH_" + atm["src_bank"]).all()
 
     # Every forwarding split stays within level 3's [₹5,000, ₹15,000] range (except tiny job fees).
-    cap = LEVEL_SPLIT_CAP_PAISE[3]
-    floor = LEVEL_SPLIT_MIN_PAISE[3]
+    cap = cfg.split_cap_paise
+    floor = cfg.split_min_paise
     forwards = scam_pay[src_roles != "victim"]
     assert not forwards.empty
     assert (forwards["amount_paise"] <= cap).all()

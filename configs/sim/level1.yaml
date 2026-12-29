@@ -14,7 +14,7 @@ camouflage: 0.0
 delay_median_min: 10.0
 hops_min: 1
 hops_max: 1
-split_min_paise: 2500000
+split_min_paise: 5000000
 split_cap_paise: 5000000
 mule_age_min_days: 0
 mule_age_max_days: 7

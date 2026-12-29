@@ -27,9 +27,6 @@ from mulegraph.sim.personas import (
 )
 from mulegraph.truth import Truth, write_truth
 
-# Share of normal persona activity kept after recruitment by difficulty level (#104 / #153).
-CAMOUFLAGE_LEVEL = {1: 0.0, 2: 0.25, 3: 0.50, 4: 0.75, 5: 1.00}
-
 
 def _ts_to_us(ts: pd.Timestamp) -> int:
     return int(ts.to_datetime64().astype("datetime64[us]").astype(np.int64))
@@ -118,7 +115,11 @@ class World:
         )
         balances = pop.initial_balances.copy()
 
-        dormant_mules = {idx for idx, src in planner.mule_sources.items() if src == "dormant"}
+        dormant_recruited = {
+            idx: planner.mule_recruited_us[idx]
+            for idx, src in planner.mule_sources.items()
+            if src == "dormant"
+        }
         student_recruited = {
             idx: planner.mule_recruited_us[idx]
             for idx, src in planner.mule_sources.items()
@@ -130,13 +131,20 @@ class World:
             if src == "sold"
         }
         cam_target = cfg.camouflage
-        student_post_keep = min(1.0, cam_target * 1.9)  # 0.95 at level 3
-        sold_post_floor = min(0.85, cam_target * 0.90)  # 0.45 at level 3
+        high_cam = cam_target > 0.50
+        if high_cam:
+            student_post_keep = min(1.0, 0.95 + (cam_target - 0.50) * 0.10)
+            sold_post_floor = cam_target
+            dormant_post_keep = min(1.0, (cam_target - 0.50) * 1.8 + 0.10)
+        else:
+            student_post_keep = min(1.0, cam_target * 1.9)  # 0.95 at level 3
+            sold_post_floor = min(0.85, cam_target * 0.90)  # 0.45 at level 3
+            dormant_post_keep = 0.0
 
         pre_spend_events: dict[tuple[int, int], list[tuple[int, int, int]]] = {}
         end_us = start_us + cfg.days * DAY_US
         for idx, src in planner.mule_sources.items():
-            if src == "dormant":
+            if src == "dormant" or (high_cam and src == "sold"):
                 continue
             rec_us = planner.mule_recruited_us[idx]
             win_start = max(start_us, int(pop.opened_at_us[idx]), rec_us - 12 * DAY_US)
@@ -238,8 +246,12 @@ class World:
             return cur
 
         def _allows_normal(acc: int, ts_us: int) -> bool:
-            if acc in dormant_mules:
-                return False
+            rec_dormant = dormant_recruited.get(acc)
+            if rec_dormant is not None:
+                if ts_us < rec_dormant or dormant_post_keep <= 0.0:
+                    return False
+                if dormant_post_keep < 1.0 and float(rng.random()) >= dormant_post_keep:
+                    return False
             wake_us = silent_until_us.get(acc)
             if wake_us is not None and ts_us < wake_us:
                 return False
@@ -249,9 +261,12 @@ class World:
                     return False
             rec_us = sold_recruited.get(acc)
             if rec_us is not None and ts_us >= rec_us:
-                days_since = (ts_us - rec_us) / DAY_US
-                keep_prob = sold_post_floor + (1.0 - sold_post_floor) * (0.5**days_since)
-                if float(rng.random()) >= keep_prob:
+                if high_cam:
+                    keep_prob = sold_post_floor
+                else:
+                    days_since = (ts_us - rec_us) / DAY_US
+                    keep_prob = sold_post_floor + (1.0 - sold_post_floor) * (0.5**days_since)
+                if keep_prob < 1.0 and float(rng.random()) >= keep_prob:
                     return False
             return True
 
@@ -345,15 +360,21 @@ class World:
 
         def _allows_habit(ev: tuple[int, int, int, int, str]) -> bool:
             ev_ts, src, dst, _amt, ch = ev
-            if src in dormant_mules or dst in dormant_mules:
-                return False
+            if not high_cam:
+                if src in dormant_recruited or dst in dormant_recruited:
+                    return False
+                if src in sold_recruited and ev_ts >= sold_recruited[src]:
+                    return False
+                if dst in sold_recruited and ev_ts >= sold_recruited[dst]:
+                    return False
+            else:
+                if (src in dormant_recruited and ev_ts < dormant_recruited[src]) or (
+                    dst in dormant_recruited and ev_ts < dormant_recruited[dst]
+                ):
+                    return False
             if (src in silent_until_us and ev_ts < silent_until_us[src]) or (
                 dst in silent_until_us and ev_ts < silent_until_us[dst]
             ):
-                return False
-            if src in sold_recruited and ev_ts >= sold_recruited[src]:
-                return False
-            if dst in sold_recruited and ev_ts >= sold_recruited[dst]:
                 return False
             # Skip lump-sum inflows (salary/pension/pocket money) too close to recruitment
             # or when a student mule already holds enough clean money, so balances stay
