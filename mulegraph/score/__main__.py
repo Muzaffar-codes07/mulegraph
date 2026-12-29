@@ -1,7 +1,8 @@
 """python -m mulegraph.score --level 3 --seed 42
 
-Scores the test days with MuleGraph and both baselines, and writes scores.parquet beside the
-dataset. Train the models first, with python -m mulegraph.models train.
+Scores the test days with MuleGraph and both baselines. Writes scores.parquet, and
+explanations.parquet with the reasons for the alerts, beside the dataset. Train the models first,
+with python -m mulegraph.models train.
 """
 
 import argparse
@@ -29,7 +30,8 @@ def load_scorers(run_id: str) -> list[BaseScorer]:
     files = Path(mlflow.artifacts.download_artifacts(run_id=run_id, artifact_path="model"))
     if not (files / "per_account.json").exists():
         raise SystemExit(
-            f"Run {run_id} has no per-account baseline, because it is from before that was added.\n"
+            f"Run {run_id} has no per-account baseline, "
+            "because it was trained before the baseline was added.\n"
             "Train again: python -m mulegraph.models train"
         )
     return [MuleGraphScorer.load(files), PerAccountScorer.load(files), RulesScorer()]
