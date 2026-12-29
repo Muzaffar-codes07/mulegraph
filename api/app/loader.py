@@ -13,6 +13,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pandas as pd
+import pyarrow as pa
+import pyarrow.parquet as pq
 from sqlalchemy import delete, insert, select
 from sqlalchemy.orm import Session
 
@@ -32,7 +34,7 @@ from mulegraph import io, truth
 from mulegraph.days import ONE_DAY, day_bounds
 from mulegraph.eval.split import split_days
 
-TOP_SCORES_PER_CHECKPOINT = 200
+TOP_SCORES_PER_CHECKPOINT = 750
 WINDOW_DAYS_BEFORE_TEST = 7
 
 
@@ -57,6 +59,57 @@ def _payment_window_cutoff(meta: io.Meta) -> pd.Timestamp:
     return cutoff
 
 
+def _read_top_scores(scores_path: Path, top_n: int) -> pd.DataFrame:
+    """Stream scores.parquet one row group at a time to keep only top_n per checkpoint."""
+    pf = pq.ParquetFile(scores_path)
+    want_names = set(io.SCORES.schema.names)
+    got_names = set(pf.schema_arrow.names)
+    if missing := sorted(want_names - got_names):
+        raise io.SchemaError(f"{io.SCORES.name} is missing columns: {missing}")
+    if extra := sorted(got_names - want_names):
+        raise io.SchemaError(f"{io.SCORES.name} has unexpected columns: {extra}")
+
+    cast_schema = pa.schema([f.with_nullable(True) for f in io.SCORES.schema])
+    parts: list[pd.DataFrame] = []
+    for rg in range(pf.num_row_groups):
+        table = pf.read_row_group(rg, columns=io.SCORES.schema.names)
+        for want in io.SCORES.schema:
+            got = table.schema.field(want.name).type
+            if got != want.type and not (
+                pa.types.is_large_string(got) and want.type == pa.string()
+            ):
+                raise io.SchemaError(f"{io.SCORES.name}.{want.name} is {got}, expected {want.type}")
+        df_rg = table.cast(cast_schema).to_pandas()
+        if df_rg.empty:
+            continue
+        if not df_rg["model"].isin(io.MODELS).all():
+            bad = df_rg.loc[~df_rg["model"].isin(io.MODELS), "model"].unique()[:3].tolist()
+            raise io.SchemaError(f"{io.SCORES.name}.model must be an allowed value; found {bad}")
+        top_rg = (
+            df_rg.sort_values(
+                ["model", "checkpoint_ts", "score", "account_id"],
+                ascending=[True, True, False, True],
+                kind="mergesort",
+            )
+            .groupby(["model", "checkpoint_ts"], sort=False)
+            .head(top_n)
+        )
+        parts.append(top_rg)
+
+    if not parts:
+        return pd.DataFrame(columns=io.SCORES.schema.names)
+    combined = pd.concat(parts, ignore_index=True)
+    return (
+        combined.sort_values(
+            ["model", "checkpoint_ts", "score", "account_id"],
+            ascending=[True, True, False, True],
+            kind="mergesort",
+        )
+        .groupby(["model", "checkpoint_ts"], sort=False)
+        .head(top_n)
+    )
+
+
 def _insert_chunks(
     db: Session,
     model: type[object],
@@ -77,7 +130,7 @@ def load_dataset_into_db(
 ) -> DatasetRow:
     """Idempotently load one simulated dataset folder into PostgreSQL.
 
-    Keeps payments from the test days plus the 7 days before them, keeps the top 200
+    Keeps payments from the test days plus the 7 days before them, keeps the top 750
     scores per (model, checkpoint_ts), skips missing optional files with a message, and
     replaces immutable rows for that level without creating duplicates or touching cases.
     """
@@ -159,30 +212,23 @@ def load_dataset_into_db(
     kept_score_keys: set[tuple[str, datetime, str]] | None = None
     scores_path = data_dir / io.SCORES.filename
     if scores_path.exists():
-        scores_df = io.read_table(data_dir, io.SCORES)
-        top_scores = (
-            scores_df.sort_values(
-                ["model", "checkpoint_ts", "score", "account_id"],
-                ascending=[True, True, False, True],
-                kind="mergesort",
-            )
-            .groupby(["model", "checkpoint_ts"], sort=False)
-            .head(TOP_SCORES_PER_CHECKPOINT)
-        )
-        score_rows = [
-            {
-                "level": level,
-                "model": str(r.model),
-                "checkpoint_ts": _to_py_dt(r.checkpoint_ts),
-                "account_id": str(r.account_id),
-                "score": float(r.score),
-            }
-            for r in top_scores.itertuples(index=False)
-        ]
-        _insert_chunks(db, ScoreRow, score_rows, chunk_size)
+        top_scores = _read_top_scores(scores_path, TOP_SCORES_PER_CHECKPOINT)
+        for start in range(0, len(top_scores), chunk_size):
+            chunk = top_scores.iloc[start : start + chunk_size]
+            score_rows = [
+                {
+                    "level": level,
+                    "model": str(r.model),
+                    "checkpoint_ts": _to_py_dt(r.checkpoint_ts),
+                    "account_id": str(r.account_id),
+                    "score": float(r.score),
+                }
+                for r in chunk.itertuples(index=False)
+            ]
+            _insert_chunks(db, ScoreRow, score_rows, chunk_size)
         kept_score_keys = {
-            (row["model"], row["checkpoint_ts"], row["account_id"])  # type: ignore[misc]
-            for row in score_rows
+            (str(r.model), _to_py_dt(r.checkpoint_ts), str(r.account_id))
+            for r in top_scores.itertuples(index=False)
         }
     else:
         print(f"Skipping {scores_path}: file does not exist")
