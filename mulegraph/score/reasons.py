@@ -10,6 +10,7 @@ import json
 import pandas as pd
 import xgboost
 
+from mulegraph.explain.templates import render
 from mulegraph.io import EXPLANATIONS, FEATURE_COLUMNS
 from mulegraph.models.base import BaseScorer, Checkpoint
 from mulegraph.models.hybrid import MuleGraphScorer
@@ -69,7 +70,10 @@ def explain(scorer: BaseScorer, cp: Checkpoint, scores: pd.Series) -> pd.DataFra
             {"feature": name, "value": float(values[name]), "shap": float(moved[name])}
             for name in strongest
         ]
-        rows.append((scorer.name, cp.ts, account, json.dumps(factors), _text(factors)))
+        # The strongest reason for the alert. Factors below 0 speak against it.
+        top = max(factors, key=lambda factor: factor["shap"])
+        [text] = render([top], cp.features.loc[account])
+        rows.append((scorer.name, cp.ts, account, json.dumps(factors), text))
     return pd.DataFrame(rows, columns=EXPLANATIONS.schema.names)
 
 
@@ -98,10 +102,3 @@ def _rule_contributions(scorer: RulesScorer, cp: Checkpoint, scores: pd.Series) 
     # An account that breaks no rule only has the tie-break: how much money came in.
     found["in_amt_24h"] = scores.where(~fired.any(axis=1), 0)
     return found
-
-
-def _text(factors: list[dict]) -> str:
-    """The strongest reason for the alert. Factors below 0 speak against it."""
-    # Bhanu's render() (#56) will turn this into a sentence.
-    top = max(factors, key=lambda factor: factor["shap"])
-    return f"{top['feature']}: {top['value']:g}"

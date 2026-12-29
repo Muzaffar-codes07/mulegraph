@@ -159,7 +159,14 @@ def test_the_text_is_about_the_strongest_factor_that_raises_the_score(monkeypatc
     cp = rules_checkpoint(new_senders_24h=[6], account_age_days=[900], in_count_24h=[7])
     [row] = explain(RulesScorer(), cp, pd.Series([0.9], index=["A000000"])).itertuples()
     assert [f["feature"] for f in json.loads(row.factors)] == list(moved.columns)
-    assert row.text == "new_senders_24h: 6"
+    assert row.text == "Received money from 6 new senders in the last 24 hours"
+
+
+def test_every_alert_has_a_sentence(written):
+    """The same words as on the account page, not the name of a feature."""
+    texts = written[1]["text"]
+    assert texts.str.contains(" ").all()
+    assert not texts.str.contains("|".join([*io.FEATURE_COLUMNS, "network_pattern"])).any()
 
 
 def test_a_factor_without_a_value_is_left_out(monkeypatch):
