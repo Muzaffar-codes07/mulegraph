@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import secrets
 import subprocess
 import sys
 from pathlib import Path
@@ -126,6 +127,7 @@ def test_api_startup_does_not_create_tables(tmp_path: Path) -> None:
     db_url = f"sqlite:///{db_path}"
     env = os.environ.copy()
     env["DATABASE_URL"] = db_url
+    env["JWT_SECRET"] = secrets.token_hex(32)
     env["PYTHONPATH"] = str(ROOT)
     script = (
         "from fastapi.testclient import TestClient\n"
