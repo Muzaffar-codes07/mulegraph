@@ -1,0 +1,186 @@
+"""Tests for the idempotent dataset loader (#115)."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+from alembic import command
+from alembic.config import Config
+from sqlalchemy import func, select
+from sqlalchemy.orm import sessionmaker
+
+from api.app.db import make_engine
+from api.app.loader import load_dataset_into_db
+from api.app.loader import main as loader_main
+from api.app.models import (
+    AccountRow,
+    AccountTruthRow,
+    CaseRow,
+    ComplaintRow,
+    DatasetRow,
+    ExplanationRow,
+    PaymentRow,
+    PaymentTruthRow,
+    ResultRow,
+    ScoreRow,
+)
+from mulegraph import io
+from mulegraph.days import day_bounds, day_of
+from mulegraph.sim import SimConfig, World
+
+ALEMBIC_INI = Path(__file__).resolve().parents[2] / "api" / "alembic.ini"
+
+
+def _migrated_session_factory(db_url: str) -> tuple[sessionmaker, object]:
+    cfg = Config(str(ALEMBIC_INI))
+    cfg.set_main_option("sqlalchemy.url", db_url)
+    command.upgrade(cfg, "head")
+    engine = make_engine(db_url)
+    return sessionmaker(bind=engine, autoflush=False, autocommit=False), engine
+
+
+def _make_toy_dataset(out_dir: Path) -> Path:
+    World(SimConfig.for_level(3, seed=42, toy=True)).run().write(out_dir)
+    return out_dir
+
+
+def test_toy_dataset_loads_twice_without_duplicates_and_keeps_window(tmp_path: Path) -> None:
+    data_dir = _make_toy_dataset(tmp_path / "toy_seed42")
+    db_url = f"sqlite:///{tmp_path / 'loader.db'}"
+    Session, engine = _migrated_session_factory(db_url)
+    try:
+        with Session() as db:
+            # Seed a case row to verify reloading immutable data preserves investigator cases.
+            db.add(CaseRow(level=3, account_id="A000001", status="FROZEN", notes=["checked"]))
+            db.commit()
+
+            first = load_dataset_into_db(db, data_dir)
+            second = load_dataset_into_db(db, data_dir)
+
+            assert first.level == 3
+            assert second.level == 3
+            assert second.active is True
+
+            ds = io.read_dataset(data_dir)
+            # Toy is 14 days: test days are 10-14, plus 7 days before = days 3-14.
+            cutoff, _ = day_bounds(3, n_days=14)
+            expected_payments = ds.payments[ds.payments["ts"] > cutoff]
+
+            assert db.scalar(select(func.count()).select_from(DatasetRow)) == 1
+            assert db.scalar(select(func.count()).select_from(AccountRow)) == len(ds.accounts)
+            assert db.scalar(select(func.count()).select_from(PaymentRow)) == len(expected_payments)
+            assert db.scalar(select(func.count()).select_from(ComplaintRow)) == len(ds.complaints)
+            assert db.scalar(select(func.count()).select_from(AccountTruthRow)) == len(ds.accounts)
+            assert db.scalar(select(func.count()).select_from(PaymentTruthRow)) == len(
+                expected_payments
+            )
+            assert db.scalar(select(func.count()).select_from(CaseRow)) == 1
+
+            loaded_ts = db.scalars(select(PaymentRow.ts)).all()
+            assert loaded_ts
+            assert all(day_of(pd.Timestamp(ts), n_days=14) >= 3 for ts in loaded_ts)
+    finally:
+        engine.dispose()
+
+
+def test_loader_keeps_top_200_scores_and_matching_explanations(tmp_path: Path) -> None:
+    data_dir = _make_toy_dataset(tmp_path / "toy_seed42")
+    cp = pd.Timestamp("2026-06-12 23:00:00")
+    account_ids = [f"A{i:06d}" for i in range(1, 251)]
+    scores_df = pd.DataFrame(
+        {
+            "model": ["mulegraph"] * 250 + ["rules"] * 250,
+            "checkpoint_ts": pd.Series([cp] * 500, dtype="datetime64[us]"),
+            "account_id": account_ids * 2,
+            "score": np.array([i / 1000 for i in range(1, 251)] * 2, dtype=np.float32),
+        }
+    )
+    io.write_table(scores_df, data_dir, io.SCORES)
+
+    factors = json.dumps([{"feature": "pass_through_24h", "value": 0.9, "shap": 0.4}])
+    exp_df = pd.DataFrame(
+        {
+            "model": ["mulegraph"] * 250,
+            "checkpoint_ts": pd.Series([cp] * 250, dtype="datetime64[us]"),
+            "account_id": account_ids,
+            "factors": [factors] * 250,
+            "text": ["Forwarded funds fast."] * 250,
+        }
+    )
+    io.write_table(exp_df, data_dir, io.EXPLANATIONS)
+
+    db_url = f"sqlite:///{tmp_path / 'scores.db'}"
+    Session, engine = _migrated_session_factory(db_url)
+    try:
+        with Session() as db:
+            load_dataset_into_db(db, data_dir)
+            # Reload to verify top-200 scores/explanations are idempotent too.
+            load_dataset_into_db(db, data_dir)
+
+            assert db.scalar(select(func.count()).select_from(ScoreRow)) == 400
+            mg_accounts = set(
+                db.scalars(select(ScoreRow.account_id).where(ScoreRow.model == "mulegraph")).all()
+            )
+            assert mg_accounts == {f"A{i:06d}" for i in range(51, 251)}
+
+            exp_accounts = set(db.scalars(select(ExplanationRow.account_id)).all())
+            assert exp_accounts == mg_accounts
+    finally:
+        engine.dispose()
+
+
+def test_loader_skips_missing_optional_files_and_loads_results_via_cli(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    sim_root = tmp_path / "data"
+    data_dir = _make_toy_dataset(sim_root / "sim" / "toy_seed42")
+    results_dir = tmp_path / "results"
+    db_url = f"sqlite:///{tmp_path / 'cli.db'}"
+    _, engine = _migrated_session_factory(db_url)
+    engine.dispose()
+
+    monkeypatch.setenv("DATABASE_URL", db_url)
+    monkeypatch.setenv("DATA_DIR", str(sim_root))
+    monkeypatch.setenv("RESULTS_DIR", str(results_dir))
+
+    # First run with missing scores, explanations, and results dir.
+    assert loader_main(["--level", "3", "--seed", "42", "--toy"]) == 0
+    out = capsys.readouterr().out
+    assert "Skipping" in out
+    assert "scores.parquet" in out
+    assert "explanations.parquet" in out
+    assert str(results_dir) in out
+
+    # Now add a results JSON file and run again to verify upsert without duplicates.
+    results_dir.mkdir(parents=True)
+    e1_payload = {
+        "exp": "e1",
+        "level": 3,
+        "run_id": "run123",
+        "rows": [
+            {
+                "model": "mulegraph",
+                "pr_auc": 0.91,
+                "caught_24h": 0.85,
+                "caught_end": 0.95,
+                "delay_median_h": 4.0,
+            }
+        ],
+    }
+    (results_dir / "e1.json").write_text(json.dumps(e1_payload), encoding="utf-8")
+    assert loader_main(["--data", str(data_dir)]) == 0
+    assert loader_main(["--data", str(data_dir)]) == 0
+
+    check_engine = make_engine(db_url)
+    try:
+        Session = sessionmaker(bind=check_engine)
+        with Session() as db:
+            rows = db.scalars(select(ResultRow)).all()
+            assert len(rows) == 1
+            assert rows[0].exp_id == "e1"
+            assert rows[0].body["run_id"] == "run123"
+    finally:
+        check_engine.dispose()
