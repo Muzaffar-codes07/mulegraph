@@ -9,6 +9,7 @@ import { AccountPage } from "./pages/Account";
 import { AlertsPage } from "./pages/Alerts";
 import { LoginPage } from "./pages/Login";
 import { PlaceholderPage } from "./pages/PlaceholderPage";
+import { TracePage } from "./pages/Trace";
 
 function RequireAuth({ children }: { children: ReactElement }) {
   const { isAuthenticated } = useAuth();
@@ -52,6 +53,7 @@ export function App() {
           <Route index element={<Navigate to="/alerts" replace />} />
           <Route path="/alerts" element={<AlertsPage />} />
           <Route path="/accounts/:id" element={<AccountPage />} />
+          <Route path="/trace/:complaintId" element={<TracePage />} />
           <Route
             path="/complaints"
             element={
