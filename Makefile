@@ -19,7 +19,7 @@ exp-%:
 	python -m mulegraph.eval $*
 
 load:
-	docker compose run --rm api python -m api.app.loader --level $(LEVEL)
+	docker compose run --rm api python -m api.app.loader --level $(LEVEL) --seed $(SEED)
 
 test:
 	ruff check .
