@@ -8,7 +8,8 @@ look good.
 
 import pandas as pd
 
-from mulegraph.days import N_DAYS, day_of
+from mulegraph.days import N_DAYS, day_bounds, day_of
+from mulegraph.eval.labels import MULE_ROLES
 
 PARTS = ("train", "validation", "test")
 
@@ -23,6 +24,14 @@ def split_days(n_days: int = N_DAYS) -> dict[str, range]:
         "validation": range(train_end + 1, validation_end + 1),
         "test": range(validation_end + 1, n_days + 1),
     }
+
+
+def times(part: str, n_days: int = N_DAYS, every: str = "h") -> pd.DatetimeIndex:
+    """The checkpoints of a part. A day includes the midnight at its end, not at its start."""
+    days = split_days(n_days)[part]
+    start, _ = day_bounds(days[0], n_days)
+    _, end = day_bounds(days[-1], n_days)
+    return pd.date_range(start, end, freq=every)[1:]
 
 
 def split_rings(accounts_truth: pd.DataFrame, n_days: int = N_DAYS) -> dict[str, set[str]]:
@@ -54,6 +63,22 @@ def from_earlier_parts(accounts_truth: pd.DataFrame, part: str, n_days: int = N_
     rings = split_rings(accounts_truth, n_days)
     earlier = set().union(*(rings[name] for name in PARTS[: PARTS.index(part)]))
     return set(accounts_truth.loc[accounts_truth["ring_id"].isin(earlier), "account_id"])
+
+
+def new_mules(accounts_truth: pd.DataFrame, part: str, n_days: int = N_DAYS) -> pd.Series:
+    """When each mule got its first scam money, indexed by account_id.
+
+    Only mules of this part's rings that got it on the days of this part.
+    """
+    hours = times(part, n_days)
+    first = accounts_truth["first_scam_in_at"]
+    mules = accounts_truth[
+        accounts_truth["role"].isin(MULE_ROLES)
+        & ~accounts_truth["account_id"].isin(left_out(accounts_truth, part, n_days))
+        & (first > hours[0].floor("D"))
+        & (first <= hours[-1])
+    ]
+    return mules.set_index("account_id")["first_scam_in_at"]
 
 
 def _check(part: str) -> None:

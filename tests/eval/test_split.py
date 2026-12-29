@@ -2,7 +2,14 @@ import pandas as pd
 import pytest
 
 from mulegraph.days import DAY_1
-from mulegraph.eval.split import PARTS, from_earlier_parts, left_out, split_days, split_rings
+from mulegraph.eval.split import (
+    PARTS,
+    from_earlier_parts,
+    left_out,
+    new_mules,
+    split_days,
+    split_rings,
+)
 
 
 def truth(first_days: list[float]) -> pd.DataFrame:
@@ -77,6 +84,25 @@ def test_only_rings_of_earlier_parts_were_there_before(part, earlier):
     accounts.loc[accounts["ring_id"] == "R003", "first_scam_in_at"] = pd.NaT
     expected = set(accounts.loc[accounts["ring_id"].isin(earlier), "account_id"])
     assert from_earlier_parts(accounts, part) == expected
+
+
+def test_new_mules_got_their_first_scam_money_in_the_part():
+    """The rings start on days 23, 25 and 40, and their other mules one and two days later."""
+    accounts = truth([22.5, 24.5, 39.5]).assign(role="mule_l1")
+    accounts.loc[accounts["ring_id"].isna(), "role"] = "normal"
+    accounts.loc[2, "first_scam_in_at"] = at_the_end_of(day=26)  # but its ring is from before
+    accounts.loc[3, "first_scam_in_at"] = at_the_end_of(day=24) + pd.Timedelta(seconds=1)
+    accounts.loc[4, "first_scam_in_at"] = at_the_end_of(day=30)
+    accounts.loc[5, "first_scam_in_at"] = at_the_end_of(day=30) + pd.Timedelta(seconds=1)
+    accounts.loc[10, "first_scam_in_at"] = at_the_end_of(day=26)  # a victim is no mule
+    found = new_mules(accounts, "validation")
+    pd.testing.assert_series_equal(
+        found, accounts.set_index("account_id")["first_scam_in_at"].iloc[[3, 4]]
+    )
+
+
+def at_the_end_of(day: int) -> pd.Timestamp:
+    return DAY_1 + pd.Timedelta(days=day)
 
 
 @pytest.mark.parametrize(

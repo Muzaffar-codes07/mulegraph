@@ -8,14 +8,17 @@ import pandas as pd
 import pytest
 
 from mulegraph.days import DAY_1
+from mulegraph.eval import e1
 from mulegraph.eval.data import LabelledData
 from mulegraph.eval.split import split_rings
 from mulegraph.features import account_features
-from mulegraph.io import write_table
+from mulegraph.io import MODELS, write_table
 from mulegraph.models import __main__ as command
 from mulegraph.models.graphsage import load_settings
 from mulegraph.models.hybrid import MuleGraphScorer
 from mulegraph.models.per_account import PerAccountScorer
+from mulegraph.models.rules import RulesScorer
+from mulegraph.score.hourly import write_scores
 from mulegraph.truth import ACCOUNTS_TRUTH
 
 QUICK = replace(load_settings(), max_epochs=3)
@@ -142,6 +145,23 @@ def test_accounts_of_later_rings_do_take_places(data, truth):
     places = int((truth["part"] == "test").sum())
     assert data.evaluate(scorer, "validation", budget=places // 2)["caught_24h"] == 0
     assert data.evaluate(scorer, "validation", budget=2 * places)["caught_24h"] == 1
+
+
+class Named(RulesScorer):
+    def __init__(self, name: str):
+        self.name = name
+
+
+def test_the_main_experiment_agrees_with_the_training_command(data, dataset, tmp_path):
+    """E1 reads the scores from the file. The training command scores the days itself."""
+    folder = shutil.copytree(dataset, tmp_path / "copy")
+    write_scores(folder, [Named(name) for name in MODELS], run_id="abc")
+    places = 10
+    found = e1.measure(folder, [places])
+    expected = data.evaluate(RulesScorer(), "test", places)
+    assert 0 < expected["caught_24h"] < 1  # so that a difference would show
+    assert found["caught_24h"].tolist() == [expected["caught_24h"]] * len(MODELS)
+    assert found["pr_auc"].tolist() == pytest.approx([expected["pr_auc"]] * len(MODELS), abs=1e-4)
 
 
 def test_wrong_scores_get_poor_numbers(data, truth):

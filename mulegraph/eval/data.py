@@ -8,10 +8,10 @@ from pathlib import Path
 import pandas as pd
 from sklearn.metrics import average_precision_score
 
-from mulegraph.days import DAY_1, day_bounds
-from mulegraph.eval.labels import MULE_ROLES, labels_at
+from mulegraph.days import DAY_1
+from mulegraph.eval.labels import labels_at
 from mulegraph.eval.metrics import caught_within, first_alerts
-from mulegraph.eval.split import from_earlier_parts, left_out, split_days
+from mulegraph.eval.split import from_earlier_parts, left_out, new_mules, times
 from mulegraph.features import account_features
 from mulegraph.features.graph import snapshot
 from mulegraph.io import read_dataset, read_table
@@ -37,7 +37,7 @@ class LabelledData:
         if part == "test":
             raise ValueError("a model must never be trained or tuned on the test days")
         found = []
-        for ts in self._times(part, "6h"):
+        for ts in times(part, self.n_days, "6h"):
             cp = self.checkpoint(ts)
             found.append(Checkpoint(ts, cp.features, cp.graph, self._labels(part, cp)))
         return found
@@ -63,42 +63,24 @@ class LabelledData:
         Rings that start later stay in: an alert on one is still a wrong alert.
         """
         scores, labels = [], []
-        times = self._times(part, "h")
-        for ts in times:
+        hours = times(part, self.n_days)
+        for ts in hours:
             cp = self.checkpoint(ts)
             score = scorer.score(cp).rename("score")
             scores.append(score.rename_axis("account_id").reset_index().assign(checkpoint_ts=ts))
             labels.append(self._labels(part, cp).to_frame("label").join(score))
         answers = pd.concat(labels)
 
-        mules = self._truth[
-            self._truth["role"].isin(MULE_ROLES)
-            & ~self._truth["account_id"].isin(self._left_out(part))
-            & (self._truth["first_scam_in_at"] > day_bounds(self._days(part)[0], self.n_days)[0])
-        ]
-        first_scam_in = mules.set_index("account_id")["first_scam_in_at"]
+        first_scam_in = new_mules(self._truth, part, self.n_days)
         queued = pd.concat(scores, ignore_index=True)
         dealt_with = from_earlier_parts(self._truth, part, self.n_days)
         alerts = first_alerts(queued[~queued["account_id"].isin(dealt_with)], budget)
         return {
             "pr_auc": float(average_precision_score(answers["label"], answers["score"])),
             "mule_share": float(answers["label"].mean()),
-            "caught_24h": caught_within(alerts, first_scam_in, times[-1]),
+            "caught_24h": caught_within(alerts, first_scam_in, hours[-1]),
         }
-
-    def _days(self, part: str) -> range:
-        return split_days(self.n_days)[part]
-
-    def _times(self, part: str, every: str) -> pd.DatetimeIndex:
-        """A day includes the midnight at its end, not the one at its start."""
-        days = self._days(part)
-        start, _ = day_bounds(days[0], self.n_days)
-        _, end = day_bounds(days[-1], self.n_days)
-        return pd.date_range(start, end, freq=every)[1:]
-
-    def _left_out(self, part: str) -> set[str]:
-        return left_out(self._truth, part, self.n_days)
 
     def _labels(self, part: str, cp: Checkpoint) -> pd.Series:
         labels = labels_at(self._truth, cp.features.index, cp.ts)
-        return labels[~labels.index.isin(self._left_out(part))]
+        return labels[~labels.index.isin(left_out(self._truth, part, self.n_days))]
