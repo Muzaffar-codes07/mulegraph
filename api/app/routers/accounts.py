@@ -6,7 +6,6 @@ from collections import defaultdict
 from datetime import datetime
 from typing import Annotated
 
-import pandas as pd
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
@@ -44,18 +43,18 @@ def _parse_at(at: str | None) -> datetime | None:
     if at is None or not at.strip():
         return None
     try:
-        ts = pd.Timestamp(at)
-    except (TypeError, ValueError) as err:
+        dt = datetime.fromisoformat(at.strip())
+    except ValueError as err:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Invalid timestamp {at!r}",
         ) from err
-    if pd.isna(ts) or ts.tzinfo is not None:
+    if dt.tzinfo is not None:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Invalid simulated timestamp {at!r}",
         )
-    return ts.to_pydatetime()
+    return dt
 
 
 def _require_active_account(
@@ -184,8 +183,8 @@ def get_account(
                 ReasonItem(
                     text=str(factor.get("text") or exp_row.text or ""),
                     feature=str(factor.get("feature", "")),
-                    value=0.0 if raw_val is None or pd.isna(raw_val) else float(raw_val),
-                    shap=0.0 if raw_shap is None or pd.isna(raw_shap) else float(raw_shap),
+                    value=0.0 if raw_val is None or raw_val != raw_val else float(raw_val),
+                    shap=0.0 if raw_shap is None or raw_shap != raw_shap else float(raw_shap),
                 )
             )
 
@@ -230,25 +229,38 @@ def _fetch_frontier_edges(
     level: int,
     frontier: set[str],
     at_dt: datetime | None,
-) -> dict[tuple[str, str], tuple[int, int, datetime]]:
-    """Aggregate directed edges touching any node in frontier using indexed src/dst queries."""
-    edges: dict[tuple[str, str], tuple[int, int, datetime]] = {}
+    seen_txns: set[int],
+) -> dict[tuple[str, str], list[object]]:
+    """Fetch and aggregate directed edges touching frontier without GROUP BY.
+
+    Omitting SQL GROUP BY ensures SQLite uses ix_payments_level_src_ts and
+    ix_payments_level_dst_ts even before ANALYZE has populated sqlite_stat1.
+    """
+    edges: dict[tuple[str, str], list[object]] = {}
     for col_filter in (PaymentRow.src_account.in_(frontier), PaymentRow.dst_account.in_(frontier)):
-        stmt = (
-            select(
-                PaymentRow.src_account,
-                PaymentRow.dst_account,
-                func.count(PaymentRow.txn_id),
-                func.sum(PaymentRow.amount_paise),
-                func.max(PaymentRow.ts),
-            )
-            .where(PaymentRow.level == level, col_filter)
-            .group_by(PaymentRow.src_account, PaymentRow.dst_account)
-        )
+        stmt = select(
+            PaymentRow.txn_id,
+            PaymentRow.src_account,
+            PaymentRow.dst_account,
+            PaymentRow.amount_paise,
+            PaymentRow.ts,
+        ).where(PaymentRow.level == level, col_filter)
         if at_dt is not None:
             stmt = stmt.where(PaymentRow.ts <= at_dt)
-        for src, dst, cnt, amt, last_ts in db.execute(stmt).all():
-            edges[(src, dst)] = (int(cnt), int(amt), last_ts)
+        for txn_id, src, dst, amt, ts in db.execute(stmt).all():
+            tid = int(txn_id)
+            if tid in seen_txns:
+                continue
+            seen_txns.add(tid)
+            key = (src, dst)
+            entry = edges.get(key)
+            if entry is None:
+                edges[key] = [1, int(amt), ts]
+            else:
+                entry[0] = int(entry[0]) + 1
+                entry[1] = int(entry[1]) + int(amt)
+                if ts > entry[2]:
+                    entry[2] = ts
     return edges
 
 
@@ -271,20 +283,29 @@ def get_account_graph(
 
     kept_nodes: set[str] = {account_id}
     frontier: set[str] = {account_id}
-    all_edges: dict[tuple[str, str], tuple[int, int, datetime]] = {}
+    all_edges: dict[tuple[str, str], list[object]] = {}
+    seen_txns: set[int] = set()
 
     for _ in range(hops):
         if not frontier or len(kept_nodes) >= MAX_GRAPH_NODES:
             break
-        hop_edges = _fetch_frontier_edges(db, dataset.level, frontier, at_dt)
-        all_edges.update(hop_edges)
+        hop_edges = _fetch_frontier_edges(db, dataset.level, frontier, at_dt, seen_txns)
+        for key, (cnt, amt, last_ts) in hop_edges.items():
+            existing = all_edges.get(key)
+            if existing is None:
+                all_edges[key] = [cnt, amt, last_ts]
+            else:
+                existing[0] = int(existing[0]) + int(cnt)
+                existing[1] = int(existing[1]) + int(amt)
+                if last_ts > existing[2]:  # type: ignore[operator]
+                    existing[2] = last_ts
 
         candidate_volume: dict[str, int] = defaultdict(int)
         for (src, dst), (_cnt, amt, _last_ts) in hop_edges.items():
             if src in frontier and dst not in kept_nodes:
-                candidate_volume[dst] += amt
+                candidate_volume[dst] += int(amt)  # type: ignore[arg-type]
             if dst in frontier and src not in kept_nodes:
-                candidate_volume[src] += amt
+                candidate_volume[src] += int(amt)  # type: ignore[arg-type]
 
         if not candidate_volume:
             break

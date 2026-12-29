@@ -307,6 +307,111 @@ def test_account_respects_at_timestamp_and_defaults(accounts_env) -> None:
     assert [p["txn_id"] for p in body["recent_payments"]] == [10]
 
 
+def test_graph_respects_at_timestamp_for_edges_and_scores(accounts_env) -> None:
+    client, SessionFactory, headers = accounts_env
+
+    with SessionFactory() as db:
+        _seed_base_dataset(db, 4)
+        db.add_all(
+            [
+                AccountRow(
+                    level=3,
+                    account_id=aid,
+                    bank_id="A",
+                    persona="student",
+                    opened_at=_ts(1, 0),
+                    initial_balance_paise=100_000,
+                )
+                for aid in ("A000001", "A000002", "A000003", "A000004")
+            ]
+        )
+        db.add_all(
+            [
+                # Before cutoff: A000001 -> A000002 (100,000) and A000002 -> A000003 (50,000).
+                PaymentRow(
+                    level=3,
+                    txn_id=1,
+                    ts=_ts(34, 10),
+                    src_account="A000001",
+                    dst_account="A000002",
+                    amount_paise=100_000,
+                    channel="P2P",
+                    src_bank="A",
+                    dst_bank="A",
+                ),
+                PaymentRow(
+                    level=3,
+                    txn_id=2,
+                    ts=_ts(34, 11),
+                    src_account="A000002",
+                    dst_account="A000003",
+                    amount_paise=50_000,
+                    channel="P2P",
+                    src_bank="A",
+                    dst_bank="A",
+                ),
+                # After cutoff: extra A000001 -> A000002 payment and A000002 -> A000004 edge.
+                PaymentRow(
+                    level=3,
+                    txn_id=3,
+                    ts=_ts(34, 14),
+                    src_account="A000001",
+                    dst_account="A000002",
+                    amount_paise=400_000,
+                    channel="P2P",
+                    src_bank="A",
+                    dst_bank="A",
+                ),
+                PaymentRow(
+                    level=3,
+                    txn_id=4,
+                    ts=_ts(34, 15),
+                    src_account="A000002",
+                    dst_account="A000004",
+                    amount_paise=300_000,
+                    channel="P2P",
+                    src_bank="A",
+                    dst_bank="A",
+                ),
+                ScoreRow(
+                    level=3,
+                    model="mulegraph",
+                    checkpoint_ts=_ts(34, 12),
+                    account_id="A000002",
+                    score=0.40,
+                ),
+                ScoreRow(
+                    level=3,
+                    model="mulegraph",
+                    checkpoint_ts=_ts(34, 16),
+                    account_id="A000002",
+                    score=0.95,
+                ),
+            ]
+        )
+        db.commit()
+
+    early_at = _ts(34, 12).isoformat()
+    res = client.get(f"/accounts/A000001/graph?hops=2&at={early_at}", headers=headers)
+    assert res.status_code == 200
+    body = res.json()
+
+    nodes_by_id = {n["id"]: n for n in body["nodes"]}
+    assert set(nodes_by_id) == {"A000001", "A000002", "A000003"}
+    assert "A000004" not in nodes_by_id
+    assert nodes_by_id["A000002"]["score"] == pytest.approx(0.40)
+
+    edges_by_pair = {(e["src"], e["dst"]): e for e in body["edges"]}
+    assert set(edges_by_pair) == {("A000001", "A000002"), ("A000002", "A000003")}
+    assert edges_by_pair[("A000001", "A000002")] == {
+        "src": "A000001",
+        "dst": "A000002",
+        "count": 1,
+        "amount_paise": 100_000,
+        "last_ts": _ts(34, 10).isoformat(),
+    }
+
+
 def test_graph_caps_at_300_nodes_largest_amounts_first(accounts_env) -> None:
     client, SessionFactory, headers = accounts_env
 
@@ -484,6 +589,7 @@ def test_accounts_auth_and_validation(accounts_env) -> None:
     assert client.get("/accounts/A999999/graph", headers=headers).status_code == 404
     assert client.get("/accounts/A000001?model=unknown", headers=headers).status_code == 400
     assert client.get("/accounts/A000001?at=bad-ts", headers=headers).status_code == 400
+    assert client.get("/accounts/A000001?at=now", headers=headers).status_code == 400
     assert (
         client.get("/accounts/A000001?at=2026-07-04T12:00:00Z", headers=headers).status_code == 400
     )
