@@ -105,7 +105,7 @@ class World:
         )
 
         ledger = TaintLedger(pop.account_ids)
-        planner = GangPlanner.create(pop, ledger, cfg.days, start_us, rng, level=cfg.level)
+        planner = GangPlanner.create(pop, ledger, cfg.days, start_us, rng, level=cfg.level, cfg=cfg)
         # Build accounts_df and balances after GangPlanner adjusts mule ages and initial balances.
         accounts_df = pd.DataFrame(
             {
@@ -129,7 +129,7 @@ class World:
             for idx, src in planner.mule_sources.items()
             if src == "sold"
         }
-        cam_target = CAMOUFLAGE_LEVEL.get(cfg.level, 0.50)
+        cam_target = cfg.camouflage
         student_post_keep = min(1.0, cam_target * 1.9)  # 0.95 at level 3
         sold_post_floor = min(0.85, cam_target * 0.90)  # 0.45 at level 3
 

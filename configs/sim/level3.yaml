@@ -10,3 +10,11 @@ toy_banks: 4
 daily_txns_per_account: 1.5
 p2m_share: 0.40
 cashout_share: 0.05
+camouflage: 0.50
+delay_median_min: 240.0
+hops_min: 2
+hops_max: 3
+split_min_paise: 500000
+split_cap_paise: 1500000
+mule_age_min_days: null
+mule_age_max_days: null
