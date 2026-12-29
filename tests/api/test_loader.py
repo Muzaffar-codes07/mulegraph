@@ -68,11 +68,15 @@ def test_toy_dataset_loads_twice_without_duplicates_and_keeps_window(tmp_path: P
             # Toy is 14 days: test days are 10-14, plus 7 days before = days 3-14.
             cutoff, _ = day_bounds(3, n_days=14)
             expected_payments = ds.payments[ds.payments["ts"] > cutoff]
+            kept_txns = set(expected_payments["txn_id"].astype("int64").tolist())
+            expected_complaints = ds.complaints[ds.complaints["txn_id"].isin(kept_txns)]
 
             assert db.scalar(select(func.count()).select_from(DatasetRow)) == 1
             assert db.scalar(select(func.count()).select_from(AccountRow)) == len(ds.accounts)
             assert db.scalar(select(func.count()).select_from(PaymentRow)) == len(expected_payments)
-            assert db.scalar(select(func.count()).select_from(ComplaintRow)) == len(ds.complaints)
+            assert db.scalar(select(func.count()).select_from(ComplaintRow)) == len(
+                expected_complaints
+            )
             assert db.scalar(select(func.count()).select_from(AccountTruthRow)) == len(ds.accounts)
             assert db.scalar(select(func.count()).select_from(PaymentTruthRow)) == len(
                 expected_payments
@@ -82,6 +86,35 @@ def test_toy_dataset_loads_twice_without_duplicates_and_keeps_window(tmp_path: P
             loaded_ts = db.scalars(select(PaymentRow.ts)).all()
             assert loaded_ts
             assert all(day_of(pd.Timestamp(ts), n_days=14) >= 3 for ts in loaded_ts)
+
+            loaded_comp_txns = set(db.scalars(select(ComplaintRow.txn_id)).all())
+            assert loaded_comp_txns <= kept_txns
+
+            # Initial balance + loaded payments must equal full-dataset final balance.
+            full_in = ds.payments.groupby("dst_account")["amount_paise"].sum()
+            full_out = ds.payments.groupby("src_account")["amount_paise"].sum()
+            full_end = (
+                ds.accounts.set_index("account_id")["initial_balance_paise"]
+                .add(full_in, fill_value=0)
+                .sub(full_out, fill_value=0)
+                .astype("int64")
+                .to_dict()
+            )
+            loaded_pay_rows = db.execute(
+                select(PaymentRow.src_account, PaymentRow.dst_account, PaymentRow.amount_paise)
+            ).all()
+            loaded_bal = {
+                row.account_id: int(row.initial_balance_paise)
+                for row in db.scalars(select(AccountRow)).all()
+            }
+            for src, dst, amt in loaded_pay_rows:
+                loaded_bal[src] -= int(amt)
+                loaded_bal[dst] += int(amt)
+            assert loaded_bal == full_end
+
+            # Reloading the active level with --no-activate preserves active=True.
+            reloaded = load_dataset_into_db(db, data_dir, activate=False)
+            assert reloaded.active is True
     finally:
         engine.dispose()
 

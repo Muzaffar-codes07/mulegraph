@@ -98,6 +98,19 @@ def load_dataset_into_db(
         db.execute(delete(model_cls).where(model_cls.level == level))
     db.flush()
 
+    cutoff = _payment_window_cutoff(ds.meta)
+    dropped_df = ds.payments[ds.payments["ts"] <= cutoff]
+    pay_df = ds.payments[ds.payments["ts"] > cutoff]
+    kept_txns = set(pay_df["txn_id"].astype("int64").tolist())
+
+    # Carry balances forward to cutoff so balances + loaded payments equal the full run.
+    inflow = dropped_df.groupby("dst_account")["amount_paise"].sum()
+    outflow = dropped_df.groupby("src_account")["amount_paise"].sum()
+    base_bal = ds.accounts.set_index("account_id")["initial_balance_paise"]
+    start_bal = (
+        base_bal.add(inflow, fill_value=0).sub(outflow, fill_value=0).astype("int64").to_dict()
+    )
+
     acc_rows = [
         {
             "level": level,
@@ -105,14 +118,12 @@ def load_dataset_into_db(
             "bank_id": str(r.bank_id),
             "persona": str(r.persona),
             "opened_at": _to_py_dt(r.opened_at),
-            "initial_balance_paise": int(r.initial_balance_paise),
+            "initial_balance_paise": int(start_bal[str(r.account_id)]),
         }
         for r in ds.accounts.itertuples(index=False)
     ]
     _insert_chunks(db, AccountRow, acc_rows, chunk_size)
 
-    cutoff = _payment_window_cutoff(ds.meta)
-    pay_df = ds.payments[ds.payments["ts"] > cutoff]
     for start in range(0, len(pay_df), chunk_size):
         chunk = pay_df.iloc[start : start + chunk_size]
         pay_rows = [
@@ -131,6 +142,7 @@ def load_dataset_into_db(
         ]
         _insert_chunks(db, PaymentRow, pay_rows, chunk_size)
 
+    comp_df = ds.complaints[ds.complaints["txn_id"].isin(kept_txns)]
     comp_rows = [
         {
             "level": level,
@@ -140,7 +152,7 @@ def load_dataset_into_db(
             "amount_paise": int(r.amount_paise),
             "reported_at": _to_py_dt(r.reported_at),
         }
-        for r in ds.complaints.itertuples(index=False)
+        for r in comp_df.itertuples(index=False)
     ]
     _insert_chunks(db, ComplaintRow, comp_rows, chunk_size)
 
@@ -214,7 +226,6 @@ def load_dataset_into_db(
         ]
         _insert_chunks(db, AccountTruthRow, at_rows, chunk_size)
 
-        kept_txns = set(pay_df["txn_id"].astype("int64").tolist())
         pt_df = tr.payments[tr.payments["txn_id"].isin(kept_txns)]
         for start in range(0, len(pt_df), chunk_size):
             chunk = pt_df.iloc[start : start + chunk_size]
@@ -255,12 +266,13 @@ def load_dataset_into_db(
 
     ds_row = db.get(DatasetRow, level)
     if ds_row is None:
-        ds_row = DatasetRow(level=level)
+        ds_row = DatasetRow(level=level, active=activate)
         db.add(ds_row)
+    elif activate:
+        ds_row.active = True
 
     ds_row.seed = int(ds.meta.seed)
     ds_row.loaded_at = datetime.now(UTC).replace(tzinfo=None)
-    ds_row.active = activate
     ds_row.n_accounts = int(ds.meta.n_accounts)
     ds_row.n_payments = len(pay_df)
     ds_row.n_rings = int(ds.meta.n_rings)
