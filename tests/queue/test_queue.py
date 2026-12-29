@@ -63,6 +63,8 @@ def test_scores_of_two_models_at_once_are_rejected():
     table = scores(("01 10:00", "A000001", 0.5), ("01 10:00", "A000001", 0.7))
     with pytest.raises(ValueError, match="one model"):
         queue_at(at("01 10:00"), table.assign(model=["rules", "mulegraph"]), NOBODY, NOBODY)
+    queue = queue_at(at("01 10:00"), table.assign(model="rules"), NOBODY, NOBODY)
+    assert queue.to_dict() == {"A000001": 0.7}
 
 
 THREE_DAYS = scores(
@@ -87,6 +89,13 @@ THREE_DAYS = scores(
 )
 def test_alerted_before_collects_the_final_queue_of_each_earlier_day(checkpoint, alerted):
     assert alerted_before(at(checkpoint), THREE_DAYS, budget=1) == alerted
+
+
+def test_a_day_has_50_places_unless_told_otherwise():
+    ranked = [f"A{i:06d}" for i in range(60)]
+    table = scores(*[("01 10:00", a, 1 - i / 100) for i, a in enumerate(ranked)])
+    assert queue_at(at("01 10:00"), table, NOBODY, NOBODY).index.tolist() == ranked[:50]
+    assert alerted_before(at("02 10:00"), table) == set(ranked[:50])
 
 
 def test_freezing_an_account_does_not_hide_the_next_one():

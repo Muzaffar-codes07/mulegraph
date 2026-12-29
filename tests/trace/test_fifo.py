@@ -138,6 +138,18 @@ def test_proportional_handles_money_going_back_and_forth():
     assert list(held(result)) == ["M2", "M4"]
 
 
+def test_proportional_sends_on_only_stolen_money_when_there_is_no_other():
+    """Three payments, because a rounding mistake of one paisa only shows after a few."""
+    payments = pay(
+        ("10:00", "VICTIM", "M2", 1_000),
+        ("10:10", "M2", "A", 300),
+        ("10:20", "M2", "B", 300),
+        ("10:30", "M2", "C", 300),
+    )
+    result = run(payments, "11:00", rule="proportional")
+    assert result.edges["tainted"].tolist() == [300_00] * 3
+
+
 def test_freeze_list_amounts():
     freeze = run(CASE, "13:00").freeze_list
     rows = [tuple(row) for row in freeze.itertuples(index=False)]
@@ -147,6 +159,16 @@ def test_freeze_list_amounts():
         ("M4", "Bank of M4", 5_100_00, 5_100_00),
         ("M1", "Bank of M1", 1_000_00, 1_000_00),
     ]
+
+
+def test_equal_amounts_are_listed_by_account_id():
+    payments = pay(
+        ("10:00", "VICTIM", "M2", 1_000),
+        ("10:10", "M2", "C", 400),
+        ("10:20", "M2", "B", 400),
+    )
+    freeze = run(payments, "11:00").freeze_list
+    assert freeze["account_id"].to_dict() == {0: "B", 1: "C", 2: "M2"}
 
 
 @pytest.mark.parametrize("rule", ["fifo", "proportional"])
@@ -192,6 +214,14 @@ def test_money_past_the_last_hop_is_untraced():
     assert total(result) == 50_000 * 100
 
 
+def test_money_is_followed_for_four_hops_unless_told_otherwise():
+    names = ["VICTIM", "A", "B", "C", "D", "E", "F"]  # A is hop 0, so E is hop 4
+    moves = zip(names, names[1:], strict=False)
+    result = run(pay(*[(f"10:{i:02}", *move, 1_000) for i, move in enumerate(moves)]), "11:00")
+    assert result.edges["dst"].tolist() == ["B", "C", "D", "E"]
+    assert result.untraced == 1_000_00
+
+
 def test_money_that_waits_longer_than_the_window_is_untraced():
     start = pd.Timestamp("2026-07-04 10:00")
     week = pd.Timedelta(days=7)
@@ -225,6 +255,15 @@ def test_money_that_comes_back_is_counted_once():
     result = run(payments, "11:00")
     assert held(result) == {"M2": 1_000}
     assert total(result) == 1_000_00
+
+
+def test_the_reported_payment_is_not_mixed_up_with_others_of_the_same_minute():
+    payments = pay(
+        ("10:00", "FRIEND", "M3", 1_000),  # the same amount to someone else
+        ("10:00", "FRIEND", "M2", 400),  # another amount to the same account
+        ("10:00", "VICTIM", "M2", 1_000),
+    )
+    assert held(run(payments.iloc[[2, 0, 1]], "11:00")) == {"M2": 1_000}
 
 
 def test_a_payment_that_does_not_exist_is_rejected():

@@ -84,6 +84,53 @@ def test_a_mule_like_account(feature, value):
     assert features.loc["A000001", feature] == pytest.approx(value)
 
 
+# Not the same number in as out, and not the same in the last 24 hours as in the last 7 days.
+SHOPPER = pay(
+    (ago(days=8), "A000004", "A000003", 900),
+    (ago(days=2), "A000003", "A000004", 700),
+    (ago(days=1), "A000002", "A000003", 2_500),  # just too old for the last 24 hours
+    (ago(hours=5), "A000002", "A000003", 1_000),
+    (ago(hours=4), "A000003", "CASH_B", 300),
+    (ago(hours=3), "A000003", "A000001", 200),
+)
+
+
+@pytest.mark.parametrize(
+    ("feature", "value"),
+    [
+        ("in_count_24h", 1),
+        ("out_count_24h", 2),
+        ("in_amt_24h", math.log1p(1_000)),
+        ("out_amt_24h", math.log1p(500)),
+        ("in_amt_7d", math.log1p(3_500)),
+        ("out_amt_7d", math.log1p(1_200)),
+        ("pass_through_24h", 0.5),
+        ("new_senders_24h", 0),  # A000002 also paid exactly 24 hours ago
+        ("uniq_cp_7d", 4),
+        ("fan_in_7d", 1),
+        ("fan_out_7d", 3),
+    ],
+)
+def test_in_and_out_and_a_day_and_a_week_are_not_mixed_up(feature, value):
+    features = account_features(SHOPPER, ACCOUNTS, NOW)
+    assert features.loc["A000003", feature] == pytest.approx(value)
+
+
+@pytest.mark.parametrize(
+    ("feature", "value"),
+    [
+        ("night_share_7d", 1),
+        ("round_share_7d", 1),
+        ("cross_bank_share_7d", 1),
+        ("pass_through_24h", 1_000),  # nothing came in, so it counts as one rupee
+    ],
+)
+def test_an_account_with_a_single_payment(feature, value):
+    payments = pay((NOW.normalize() + pd.Timedelta(hours=2), "A000002", "A000003", 1_000))
+    features = account_features(payments, ACCOUNTS, NOW)
+    assert features.loc["A000002", feature] == value
+
+
 def test_columns_match_the_contract():
     features = account_features(MULE, ACCOUNTS, NOW)
     assert tuple(features.columns) == io.FEATURE_COLUMNS
@@ -120,13 +167,21 @@ def test_no_payments_gives_no_rows():
 
 
 def test_an_unknown_account_is_rejected():
-    with pytest.raises(ValueError, match="A000004"):
+    with pytest.raises(ValueError, match=r"not in accounts: \['A000004'\]"):
         account_features(MULE, ACCOUNTS[ACCOUNTS["account_id"] != "A000004"], NOW)
 
 
 def test_dwell_is_empty_when_money_never_left():
     features = account_features(MULE, ACCOUNTS, NOW)
     assert math.isnan(features.loc["A000003", "dwell_median_min"])
+
+
+def test_money_that_leaves_at_the_same_moment_waited_no_time():
+    payments = pay(
+        (ago(hours=2), "A000003", "A000004", 100),
+        (ago(hours=2), "A000002", "A000003", 100),
+    )
+    assert account_features(payments, ACCOUNTS, NOW).loc["A000003", "dwell_median_min"] == 0
 
 
 def test_dwell_ignores_money_sent_before_any_came_in():
@@ -174,6 +229,25 @@ def test_dormancy_is_the_longest_quiet_gap_before_the_window():
     assert days == pytest.approx(8)
 
 
+def test_a_payment_just_before_the_window_ends_the_quiet_time():
+    days = dormant(
+        "A000002",
+        (ago(days=10), "A000002", "A000003", 100),
+        (ago(days=7, hours=12), "A000002", "A000003", 100),
+        (ago(hours=1), "A000002", "A000003", 100),
+    )
+    assert days == pytest.approx(2.5)
+
+
+def test_dormancy_looks_back_at_most_90_days():
+    days = dormant(
+        "A000002",
+        (ago(days=120), "A000003", "A000004", 100),
+        (ago(hours=1), "A000002", "A000003", 100),
+    )
+    assert days == pytest.approx(90)
+
+
 def test_quiet_time_before_the_data_starts_is_not_dormancy():
     days = dormant(
         "A000002",
@@ -215,6 +289,36 @@ def test_balance_ratio_averages_over_at_most_30_days():
     features = account_features(payments, ACCOUNTS, start + pd.Timedelta(days=40))
     expected = 40_000 / ((20_000 * 29 + 40_000 * 1) / 30)
     assert features.loc["A000004", "balance_ratio"] == pytest.approx(expected)
+
+
+@pytest.mark.parametrize(
+    ("data_starts", "opened"),
+    [(ago(hours=12), ago(days=100)), (ago(days=3), ago(hours=12))],
+    ids=["the data starts today", "the account opened today"],
+)
+def test_balance_ratio_of_an_account_seen_for_half_a_day(data_starts, opened):
+    accounts = ACCOUNTS.assign(
+        opened_at=ACCOUNTS["opened_at"].mask(ACCOUNTS["account_id"] == "A000004", opened)
+    )
+    payments = pay(
+        (data_starts, "A000002", "A000003", 100),
+        (ago(hours=6), "A000003", "A000004", 10_000),
+    )
+    ratio = account_features(payments, accounts, NOW).loc["A000004", "balance_ratio"]
+    assert ratio == pytest.approx(20_000 / 15_000)  # 10,000 for 6 hours, then 20,000 for 6
+
+
+def test_balance_ratio_when_the_data_starts_at_the_checkpoint():
+    payments = pay((NOW, "A000003", "A000004", 10_000))
+    assert account_features(payments, ACCOUNTS, NOW).loc["A000004", "balance_ratio"] == 1
+
+
+def test_balance_ratio_never_divides_by_less_than_a_rupee():
+    payments = pay(
+        (ago(days=2), "A000002", "A000003", 100),
+        (NOW, "A000002", "CASH_B", 500),  # it was empty until now
+    )
+    assert account_features(payments, ACCOUNTS, NOW).loc["CASH_B", "balance_ratio"] == 500
 
 
 def test_build_writes_every_hour_of_the_dataset(tmp_path):
