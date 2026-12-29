@@ -1,3 +1,4 @@
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -35,16 +36,23 @@ def test_yesterdays_queue_leaves_room_for_others():
     assert alerts.to_dict() == {"A": at(1, 24), "B": at(2, 1), "C": at(3, 1)}
 
 
-def test_alerts_follow_the_shared_queue_rule():
-    names = [f"A{i}" for i in range(8)]
-    hours = [(day, hour) for day in (3, 4, 5) for hour in (6, 12, 24)]
-    rows = [(d, h, {n: (i * 7 + d * h) % 11 / 11 for i, n in enumerate(names)}) for d, h in hours]
-    scores = table(*rows)
+@pytest.mark.parametrize("budget", [1, 3, 9])  # with 9, everyone is alerted before the end
+@pytest.mark.parametrize("n_scores", [2, 5, 1_000])  # with 2, most accounts have equal scores
+def test_alerts_follow_the_shared_queue_rule(budget, n_scores):
+    rng = np.random.default_rng(n_scores)
+    names = [f"A{i:02}" for i in range(25)]
+    hours = [(day, hour) for day in (3, 4, 5, 6) for hour in (6, 12, 18, 24)]
+    rows = [
+        (*when, dict(zip(names, rng.integers(0, n_scores, 25) / n_scores, strict=True)))
+        for when in hours
+    ]
+    scores = table(*rows).sample(frac=1, random_state=1)
     expected: dict = {}
     for ts in sorted(scores["checkpoint_ts"].unique()):
-        for name in queue_at(ts, scores, alerted_before(ts, scores, 2), set(), 2).index:
+        alerted = alerted_before(ts, scores, budget)
+        for name in queue_at(ts, scores, alerted, set(), budget).index:
             expected.setdefault(name, ts)
-    assert first_alerts(scores, budget=2).to_dict() == expected
+    assert first_alerts(scores, budget).to_dict() == expected
 
 
 FIRST_MONEY = pd.Series({"FAST": at(1, 5), "SLOW": at(1, 5), "NEVER": at(1, 5)})
@@ -56,7 +64,7 @@ def test_caught_within_24_hours():
 
 
 def test_a_mule_alerted_before_its_first_scam_money_is_not_counted():
-    alerts = pd.Series({"FAST": at(1, 6), "SLOW": at(1, 4)})
+    alerts = pd.Series({"FAST": at(1, 5), "SLOW": at(1, 4)})  # FAST at that very moment
     assert caught_within(alerts, FIRST_MONEY, end=at(5, 0)) == pytest.approx(1 / 2)
 
 

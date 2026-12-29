@@ -15,7 +15,13 @@ def first_alerts(scores: pd.DataFrame, budget: int = 50) -> pd.Series:
     first: dict[str, pd.Timestamp] = {}
     alerted: set[str] = set()  # in the final queue of an earlier day, as in alerted_before()
     for _, today in scores.groupby(scores["checkpoint_ts"].dt.ceil("D")):
-        for ts in sorted(today["checkpoint_ts"].unique()):
+        hours = sorted(today["checkpoint_ts"].unique())
+        # Leave out rows that can't change the queue, which is much faster: accounts that are
+        # skipped today, and scores that `budget` others beat at the same hour.
+        today = today[~today["account_id"].isin(alerted)]
+        place = today.groupby("checkpoint_ts")["score"].rank(method="min", ascending=False)
+        today = today[place <= budget]
+        for ts in hours:
             queue = queue_at(ts, today, alerted, set(), budget).index
             for account in queue:
                 first.setdefault(account, ts)
@@ -36,6 +42,15 @@ def caught_within(
     wrong yet, so the alert was neither right nor wrong (#38). The result is empty when no
     mule counts.
     """
+    return float((delays(alerts, first_scam_in, end, limit) <= limit).mean())
+
+
+def delays(
+    alerts: pd.Series, first_scam_in: pd.Series, end: pd.Timestamp, limit: pd.Timedelta = DAY
+) -> pd.Series:
+    """Time from the first scam money to the alert, for each mule that caught_within() counts.
+
+    It is empty for a mule that was never in the queue.
+    """
     delay = alerts.reindex(first_scam_in.index) - first_scam_in
-    counts = (first_scam_in + limit <= end) & ~(delay < pd.Timedelta(0))
-    return float((delay[counts] <= limit).mean())
+    return delay[(first_scam_in + limit <= end) & ~(delay < pd.Timedelta(0))]
