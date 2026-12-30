@@ -16,12 +16,14 @@ from mulegraph.models.graphsage import load_settings
 from mulegraph.models.hybrid import MuleGraphScorer
 from mulegraph.models.per_account import PerAccountScorer
 from mulegraph.models.rules import RulesScorer
+from mulegraph.queue import alerted_before, queue_at
 from mulegraph.score import __main__ as command
 from mulegraph.score.hourly import write_scores
 from mulegraph.truth import ACCOUNTS_TRUTH
 
 # The dataset has 12 days, so the test days are 9 to 12.
 TEST_HOURS = pd.date_range(DAY_1 + pd.Timedelta(days=8), periods=97, freq="h")[1:]
+CASH_MACHINES = ["CASH_A", "CASH_B"]
 
 
 class Newest(RulesScorer):
@@ -46,7 +48,7 @@ def folder(dataset, tmp_path):
 
 
 def test_scores_complete(folder):
-    """One score for every open account, at every hour of the test days, for each model."""
+    """One score for every open account but the cash machines, at every hour, for each model."""
     models = [Newest("mulegraph"), Newest("rules")]
     path = write_scores(folder, models, run_id="abc")
     scores = io.read_table(folder, io.SCORES)
@@ -55,10 +57,32 @@ def test_scores_complete(folder):
 
     accounts = pd.read_parquet(folder / "accounts.parquet")
     assert (accounts["opened_at"] < DAY_1).all()
-    expected = pd.MultiIndex.from_product([["mulegraph", "rules"], TEST_HOURS, accounts.account_id])
+    people = set(accounts["account_id"]) - set(CASH_MACHINES)
+    assert len(people) == len(accounts) - 2
+    expected = pd.MultiIndex.from_product([["mulegraph", "rules"], TEST_HOURS, people])
     found = pd.MultiIndex.from_frame(scores[["model", "checkpoint_ts", "account_id"]])
     assert len(scores) == len(expected)
     assert set(found) == set(expected)
+
+
+class CashFirst(Newest):
+    """Gives the cash machines the highest score of all."""
+
+    def score(self, cp) -> pd.Series:
+        cash = cp.features.index.isin(CASH_MACHINES)
+        assert cash.sum() == 2  # models still see them
+        return super().score(cp).mask(cash, 1.0)
+
+
+def test_no_alert_is_ever_about_a_cash_machine(folder):
+    """Nobody can freeze one, so it must not take a place in the queue (#176)."""
+    write_scores(folder, [CashFirst("rules")], run_id="abc")
+    scores = io.read_table(folder, io.SCORES)
+    reasons = io.read_table(folder, io.EXPLANATIONS)
+    queue = queue_at(TEST_HOURS[-1], scores, alerted_before(TEST_HOURS[-1], scores), set())
+    assert len(queue) == 50
+    for accounts in (scores["account_id"], reasons["account_id"], queue.index):
+        assert not accounts.isin(CASH_MACHINES).any()
 
 
 def test_each_score_belongs_to_its_account_and_hour(folder, dataset):
@@ -67,7 +91,7 @@ def test_each_score_belongs_to_its_account_and_hour(folder, dataset):
     scores = io.read_table(folder, io.SCORES).set_index(["checkpoint_ts", "account_id"])["score"]
     data = LabelledData(dataset)
     for ts in (TEST_HOURS[0], TEST_HOURS[50], TEST_HOURS[-1]):
-        expected = model.score(data.checkpoint(ts)).astype("float32")
+        expected = model.score(data.checkpoint(ts)).drop(CASH_MACHINES).astype("float32")
         pd.testing.assert_series_equal(scores[ts], expected, check_names=False)
 
 
@@ -140,7 +164,7 @@ def test_the_command_scores_with_the_newest_run_or_the_one_asked_for(folder, dat
     last = scores[scores["checkpoint_ts"] == TEST_HOURS[-1]].set_index(["model", "account_id"])
     cp = LabelledData(dataset).checkpoint(TEST_HOURS[-1])
     for model in models:
-        expected = model.score(cp).astype("float32")
+        expected = model.score(cp).drop(CASH_MACHINES).astype("float32")
         pd.testing.assert_series_equal(last["score"][model.name], expected, check_names=False)
 
     command.main(["--data", str(folder), "--run", old])
