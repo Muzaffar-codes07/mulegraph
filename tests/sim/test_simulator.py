@@ -76,14 +76,23 @@ def test_no_payment_before_opened_at_and_valid_days() -> None:
         assert 1 <= day_of(row.ts, n_days=cfg.days) <= cfg.days
 
 
-def test_determinism(tmp_path: Path) -> None:
+@pytest.mark.parametrize("level", [1, 2, 3, 4, 5])
+def test_determinism(tmp_path: Path, level: int) -> None:
     dir_a = tmp_path / "run_a"
     dir_b = tmp_path / "run_b"
 
-    World(SimConfig.for_level(3, seed=42, toy=True)).run().write(dir_a)
-    World(SimConfig.for_level(3, seed=42, toy=True)).run().write(dir_b)
+    World(SimConfig.for_level(level, seed=42, toy=True)).run().write(dir_a)
+    World(SimConfig.for_level(level, seed=42, toy=True)).run().write(dir_b)
 
-    for fname in ("accounts.parquet", "payments.parquet", "complaints.parquet", "meta.json"):
+    for fname in (
+        "accounts.parquet",
+        "payments.parquet",
+        "complaints.parquet",
+        "accounts_truth.parquet",
+        "payments_truth.parquet",
+        "taint_ledger.parquet",
+        "meta.json",
+    ):
         assert (dir_a / fname).read_bytes() == (dir_b / fname).read_bytes()
 
 
