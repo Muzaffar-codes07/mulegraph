@@ -8,6 +8,8 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import pyarrow as pa
+import pyarrow.parquet as pq
 import pytest
 from alembic import command
 from alembic.config import Config
@@ -17,7 +19,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from api.app.auth import create_access_token, seed_default_users
 from api.app.db import get_db, make_engine
-from api.app.loader import load_dataset_into_db
+from api.app.loader import _read_top_scores, load_dataset_into_db
 from api.app.loader import main as loader_main
 from api.app.main import app
 from api.app.models import (
@@ -344,3 +346,115 @@ def test_loader_skips_missing_optional_files_and_loads_results_via_cli(
             assert rows[0].body["run_id"] == "run123"
     finally:
         check_engine.dispose()
+
+
+def _write_raw_scores(path: Path, table: pa.Table, *, row_group_size: int | None = None) -> Path:
+    pq.write_table(table, path, row_group_size=row_group_size)
+    return path
+
+
+def test_read_top_scores_rejects_nulls_bad_ids_and_duplicates(tmp_path: Path) -> None:
+    cp = pd.Timestamp("2026-06-12 23:00:00")
+    cp_type = pa.timestamp("us")
+
+    invalid_tables = [
+        # null account_id
+        pa.table(
+            {
+                "model": pa.array(["mulegraph"], type=pa.string()),
+                "checkpoint_ts": pa.array([cp], type=cp_type),
+                "account_id": pa.array([None], type=pa.string()),
+                "score": pa.array([0.9], type=pa.float32()),
+            }
+        ),
+        # null checkpoint_ts
+        pa.table(
+            {
+                "model": pa.array(["mulegraph"], type=pa.string()),
+                "checkpoint_ts": pa.array([None], type=cp_type),
+                "account_id": pa.array(["A000001"], type=pa.string()),
+                "score": pa.array([0.9], type=pa.float32()),
+            }
+        ),
+        # null score
+        pa.table(
+            {
+                "model": pa.array(["mulegraph"], type=pa.string()),
+                "checkpoint_ts": pa.array([cp], type=cp_type),
+                "account_id": pa.array(["A000001"], type=pa.string()),
+                "score": pa.array([None], type=pa.float32()),
+            }
+        ),
+        # NaN score
+        pa.table(
+            {
+                "model": pa.array(["mulegraph"], type=pa.string()),
+                "checkpoint_ts": pa.array([cp], type=cp_type),
+                "account_id": pa.array(["A000001"], type=pa.string()),
+                "score": pa.array([float("nan")], type=pa.float32()),
+            }
+        ),
+        # invalid account_id pattern
+        pa.table(
+            {
+                "model": pa.array(["mulegraph"], type=pa.string()),
+                "checkpoint_ts": pa.array([cp], type=cp_type),
+                "account_id": pa.array(["NOT_AN_ID"], type=pa.string()),
+                "score": pa.array([0.9], type=pa.float32()),
+            }
+        ),
+        # invalid model
+        pa.table(
+            {
+                "model": pa.array(["unknown"], type=pa.string()),
+                "checkpoint_ts": pa.array([cp], type=cp_type),
+                "account_id": pa.array(["A000001"], type=pa.string()),
+                "score": pa.array([0.9], type=pa.float32()),
+            }
+        ),
+        # within-row-group duplicate key
+        pa.table(
+            {
+                "model": pa.array(["mulegraph", "mulegraph"], type=pa.string()),
+                "checkpoint_ts": pa.array([cp, cp], type=cp_type),
+                "account_id": pa.array(["A000001", "A000001"], type=pa.string()),
+                "score": pa.array([0.9, 0.8], type=pa.float32()),
+            }
+        ),
+    ]
+
+    for idx, bad_table in enumerate(invalid_tables):
+        path = _write_raw_scores(tmp_path / f"bad_{idx}.parquet", bad_table)
+        with pytest.raises(io.SchemaError):
+            _read_top_scores(path, 750)
+
+    # Cross-row-group duplicate key
+    dup_table = pa.table(
+        {
+            "model": pa.array(["mulegraph", "mulegraph"], type=pa.string()),
+            "checkpoint_ts": pa.array([cp, cp], type=cp_type),
+            "account_id": pa.array(["A000001", "A000001"], type=pa.string()),
+            "score": pa.array([0.9, 0.8], type=pa.float32()),
+        }
+    )
+    dup_path = _write_raw_scores(tmp_path / "cross_rg_dup.parquet", dup_table, row_group_size=1)
+    with pytest.raises(io.SchemaError):
+        _read_top_scores(dup_path, 750)
+
+
+def test_read_top_scores_breaks_tied_scores_across_row_groups(tmp_path: Path) -> None:
+    cp = pd.Timestamp("2026-06-12 23:00:00")
+    n_accounts = 800
+    # Reverse ID order split across 2 row groups so both row groups and final merge must tie-break.
+    account_ids = [f"A{i:06d}" for i in range(n_accounts, 0, -1)]
+    table = pa.table(
+        {
+            "model": pa.array(["mulegraph"] * n_accounts, type=pa.string()),
+            "checkpoint_ts": pa.array([cp] * n_accounts, type=pa.timestamp("us")),
+            "account_id": pa.array(account_ids, type=pa.string()),
+            "score": pa.array([0.5] * n_accounts, type=pa.float32()),
+        }
+    )
+    scores_path = _write_raw_scores(tmp_path / "tied.parquet", table, row_group_size=400)
+    top = _read_top_scores(scores_path, 750)
+    assert list(top["account_id"]) == [f"A{i:06d}" for i in range(1, 751)]

@@ -14,6 +14,7 @@ from pathlib import Path
 
 import pandas as pd
 import pyarrow as pa
+import pyarrow.compute as pc
 import pyarrow.parquet as pq
 from sqlalchemy import delete, insert, select
 from sqlalchemy.orm import Session
@@ -59,6 +60,34 @@ def _payment_window_cutoff(meta: io.Meta) -> pd.Timestamp:
     return cutoff
 
 
+def _validate_scores_table(table: pa.Table) -> None:
+    """Validate non-nulls, allowed values, ID pattern, and within-group uniqueness."""
+    for f in io.SCORES.schema:
+        if not f.nullable and table[f.name].null_count:
+            raise io.SchemaError(f"{io.SCORES.name}.{f.name} has empty values")
+    if table.num_rows == 0:
+        return
+    if pa.types.is_floating(table.schema.field("score").type):
+        if pc.any(pc.is_nan(table["score"])).as_py():
+            raise io.SchemaError(f"{io.SCORES.name}.score has empty values")
+
+    bad_models = table["model"].filter(pc.invert(pc.is_in(table["model"], pa.array(io.MODELS))))
+    if len(bad_models):
+        examples = pc.unique(bad_models).to_pylist()[:3]
+        raise io.SchemaError(f"{io.SCORES.name}.model must be an allowed value; found {examples}")
+
+    bad_accounts = table["account_id"].filter(
+        pc.invert(pc.match_substring_regex(table["account_id"], io.ACCOUNT_ID))
+    )
+    if len(bad_accounts):
+        examples = pc.unique(bad_accounts).to_pylist()[:3]
+        raise io.SchemaError(f"{io.SCORES.name}.account_id must be a valid ID; found {examples}")
+
+    key = list(io.SCORES.key)
+    if table.group_by(key).aggregate([]).num_rows != table.num_rows:
+        raise io.SchemaError(f"{io.SCORES.name} has duplicate rows for {', '.join(key)}")
+
+
 def _read_top_scores(scores_path: Path, top_n: int) -> pd.DataFrame:
     """Stream scores.parquet one row group at a time to keep only top_n per checkpoint."""
     pf = pq.ParquetFile(scores_path)
@@ -68,23 +97,19 @@ def _read_top_scores(scores_path: Path, top_n: int) -> pd.DataFrame:
         raise io.SchemaError(f"{io.SCORES.name} is missing columns: {missing}")
     if extra := sorted(got_names - want_names):
         raise io.SchemaError(f"{io.SCORES.name} has unexpected columns: {extra}")
+    for want in io.SCORES.schema:
+        got = pf.schema_arrow.field(want.name).type
+        if got != want.type and not (pa.types.is_large_string(got) and want.type == pa.string()):
+            raise io.SchemaError(f"{io.SCORES.name}.{want.name} is {got}, expected {want.type}")
 
     cast_schema = pa.schema([f.with_nullable(True) for f in io.SCORES.schema])
     parts: list[pd.DataFrame] = []
     for rg in range(pf.num_row_groups):
-        table = pf.read_row_group(rg, columns=io.SCORES.schema.names)
-        for want in io.SCORES.schema:
-            got = table.schema.field(want.name).type
-            if got != want.type and not (
-                pa.types.is_large_string(got) and want.type == pa.string()
-            ):
-                raise io.SchemaError(f"{io.SCORES.name}.{want.name} is {got}, expected {want.type}")
-        df_rg = table.cast(cast_schema).to_pandas()
-        if df_rg.empty:
+        table = pf.read_row_group(rg, columns=io.SCORES.schema.names).cast(cast_schema)
+        _validate_scores_table(table)
+        if table.num_rows == 0:
             continue
-        if not df_rg["model"].isin(io.MODELS).all():
-            bad = df_rg.loc[~df_rg["model"].isin(io.MODELS), "model"].unique()[:3].tolist()
-            raise io.SchemaError(f"{io.SCORES.name}.model must be an allowed value; found {bad}")
+        df_rg = table.to_pandas()
         top_rg = (
             df_rg.sort_values(
                 ["model", "checkpoint_ts", "score", "account_id"],
@@ -99,6 +124,9 @@ def _read_top_scores(scores_path: Path, top_n: int) -> pd.DataFrame:
     if not parts:
         return pd.DataFrame(columns=io.SCORES.schema.names)
     combined = pd.concat(parts, ignore_index=True)
+    key = list(io.SCORES.key)
+    if combined.duplicated(subset=key).any():
+        raise io.SchemaError(f"{io.SCORES.name} has duplicate rows for {', '.join(key)}")
     return (
         combined.sort_values(
             ["model", "checkpoint_ts", "score", "account_id"],
@@ -213,23 +241,25 @@ def load_dataset_into_db(
     scores_path = data_dir / io.SCORES.filename
     if scores_path.exists():
         top_scores = _read_top_scores(scores_path, TOP_SCORES_PER_CHECKPOINT)
+        kept_score_keys = set()
         for start in range(0, len(top_scores), chunk_size):
             chunk = top_scores.iloc[start : start + chunk_size]
-            score_rows = [
-                {
-                    "level": level,
-                    "model": str(r.model),
-                    "checkpoint_ts": _to_py_dt(r.checkpoint_ts),
-                    "account_id": str(r.account_id),
-                    "score": float(r.score),
-                }
-                for r in chunk.itertuples(index=False)
-            ]
+            score_rows = []
+            for r in chunk.itertuples(index=False):
+                cp_dt = _to_py_dt(r.checkpoint_ts)
+                model_name = str(r.model)
+                account_id = str(r.account_id)
+                score_rows.append(
+                    {
+                        "level": level,
+                        "model": model_name,
+                        "checkpoint_ts": cp_dt,
+                        "account_id": account_id,
+                        "score": float(r.score),
+                    }
+                )
+                kept_score_keys.add((model_name, cp_dt, account_id))
             _insert_chunks(db, ScoreRow, score_rows, chunk_size)
-        kept_score_keys = {
-            (str(r.model), _to_py_dt(r.checkpoint_ts), str(r.account_id))
-            for r in top_scores.itertuples(index=False)
-        }
     else:
         print(f"Skipping {scores_path}: file does not exist")
 
