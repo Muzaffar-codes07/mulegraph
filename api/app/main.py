@@ -14,7 +14,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from api.app import config
 from api.app.auth import seed_default_users
 from api.app.db import SessionLocal
-from api.app.routers import accounts, alerts, auth, cases, complaints, results
+from api.app.routers import accounts, alerts, auth, cases, complaints, results, trace
 
 logger = logging.getLogger(__name__)
 
@@ -57,3 +57,4 @@ app.include_router(accounts.router)
 app.include_router(cases.router)
 app.include_router(results.router)
 app.include_router(complaints.router)
+app.include_router(trace.router)
