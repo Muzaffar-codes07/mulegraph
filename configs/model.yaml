@@ -13,8 +13,13 @@ graphsage:
 graph_share: 0.6
 
 # Used by both MuleGraph and the per-account baseline. A change here changes both.
+# Tuned in #46: best of 20 random tries on validation days 25-30, mean PR-AUC over seeds 42-44
+# of level 3 (0.810, against 0.772 with the first values).
 xgboost:
-  n_estimators: 400
-  max_depth: 6
-  learning_rate: 0.05
+  n_estimators: 800
+  max_depth: 7
+  learning_rate: 0.0372
+  subsample: 0.62
+  colsample_bytree: 0.51
+  min_child_weight: 1
   eval_metric: aucpr
