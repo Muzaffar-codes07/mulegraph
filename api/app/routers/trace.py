@@ -29,10 +29,9 @@ from mulegraph.trace import Complaint, trace
 
 router = APIRouter(tags=["trace"])
 
-VALID_RULES = ("fifo", "proportional")
 MAX_CACHED_TRACES = 128
 
-_TRACE_CACHE: OrderedDict[str, TraceResponse] = OrderedDict()
+_TRACE_CACHE: OrderedDict[tuple[int, str], TraceResponse] = OrderedDict()
 _CACHE_LOCK = Lock()
 
 
@@ -85,19 +84,21 @@ def _fallback_bank(account_id: str) -> str:
     return ""
 
 
-def _cache_trace(item: TraceResponse) -> None:
+def _cache_trace(level: int, item: TraceResponse) -> None:
+    key = (level, item.trace_id)
     with _CACHE_LOCK:
-        _TRACE_CACHE[item.trace_id] = item
-        _TRACE_CACHE.move_to_end(item.trace_id)
+        _TRACE_CACHE[key] = item
+        _TRACE_CACHE.move_to_end(key)
         while len(_TRACE_CACHE) > MAX_CACHED_TRACES:
             _TRACE_CACHE.popitem(last=False)
 
 
-def _get_cached_trace(trace_id: str) -> TraceResponse | None:
+def _get_cached_trace(level: int, trace_id: str) -> TraceResponse | None:
+    key = (level, trace_id)
     with _CACHE_LOCK:
-        item = _TRACE_CACHE.get(trace_id)
+        item = _TRACE_CACHE.get(key)
         if item is not None:
-            _TRACE_CACHE.move_to_end(trace_id)
+            _TRACE_CACHE.move_to_end(key)
         return item
 
 
@@ -232,12 +233,6 @@ def run_trace(
     _user: Annotated[UserRow, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ) -> TraceResponse:
-    if body.rule not in VALID_RULES:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Unknown rule {body.rule!r}; expected one of {VALID_RULES}",
-        )
-
     dataset = db.scalar(select(DatasetRow).where(DatasetRow.active.is_(True)))
     if dataset is None:
         raise HTTPException(
@@ -281,13 +276,19 @@ def run_trace(
         amount=int(complaint_row.amount_paise),
         reported_at=pd.Timestamp(complaint_row.reported_at),
     )
-    result = trace(
-        complaint,
-        events_df,
-        balances,
-        scores=scores_series,
-        rule=body.rule,
-    )
+    try:
+        result = trace(
+            complaint,
+            events_df,
+            balances,
+            scores=scores_series,
+            rule=body.rule,
+        )
+    except ValueError as err:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(err),
+        ) from err
 
     victim_id = complaint_row.victim_account
     first_mule_id = payment_row.dst_account
@@ -343,7 +344,7 @@ def run_trace(
         links=links,
         freeze_list=freeze_list,
     )
-    _cache_trace(response)
+    _cache_trace(dataset.level, response)
     return response
 
 
@@ -351,14 +352,27 @@ def run_trace(
 def export_trace(
     trace_id: str,
     _user: Annotated[UserRow, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
     format: Annotated[str, Query()] = "csv",
 ) -> Response:
-    if format.lower() != "csv":
+    fmt = format.lower()
+    if fmt == "pdf":
+        raise HTTPException(
+            status_code=status.HTTP_501_NOT_IMPLEMENTED,
+            detail="PDF export is not implemented yet",
+        )
+    if fmt != "csv":
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Unsupported export format {format!r}; only 'csv' is supported",
         )
-    traced = _get_cached_trace(trace_id)
+    dataset = db.scalar(select(DatasetRow).where(DatasetRow.active.is_(True)))
+    if dataset is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No active dataset loaded",
+        )
+    traced = _get_cached_trace(dataset.level, trace_id)
     if traced is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

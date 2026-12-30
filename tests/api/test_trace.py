@@ -22,6 +22,7 @@ from api.app.auth import create_access_token, seed_default_users
 from api.app.db import get_db, make_engine
 from api.app.main import app
 from api.app.models import AccountRow, ComplaintRow, DatasetRow, PaymentRow, UserRow
+from api.app.routers.trace import _TRACE_CACHE
 from mulegraph.days import DAY_1
 from mulegraph.trace import Complaint, trace
 
@@ -60,11 +61,13 @@ def trace_env(tmp_path: Path, monkeypatch):
         user = db.query(UserRow).filter_by(username="priya").one()
         token = create_access_token(user)
 
+    _TRACE_CACHE.clear()
     try:
         client = TestClient(app)
         headers = {"Authorization": f"Bearer {token}"}
         yield client, SessionFactory, headers
     finally:
+        _TRACE_CACHE.clear()
         app.dependency_overrides.clear()
         engine.dispose()
 
@@ -214,6 +217,18 @@ def test_trace_matches_engine_exactly_and_fixture_shape(trace_env, rule: str) ->
         lk == {"source": "A008812", "target": "A010482", "amount_paise": 5_000_000}
         for lk in body["links"]
     )
+    expected_non_victim_links = {
+        (str(src), str(dst)): int(amt)
+        for (src, dst), amt in expected.edges.groupby(["src", "dst"], sort=False)["tainted"]
+        .sum()
+        .items()
+    }
+    actual_non_victim_links = {
+        (lk["source"], lk["target"]): lk["amount_paise"]
+        for lk in body["links"]
+        if not (lk["source"] == "A008812" and lk["target"] == "A010482")
+    }
+    assert actual_non_victim_links == expected_non_victim_links
     labels_by_id = {n["id"]: n["label"] for n in body["nodes"]}
     assert labels_by_id["CASH_C"] == "ATM cash-out (Bank C)"
     assert labels_by_id["A019002"] == "Shop A019002 (Bank A)"
@@ -268,8 +283,109 @@ def test_trace_csv_export_and_auth_validation(trace_env) -> None:
         for r in rows
     ] == traced["freeze_list"]
 
-    assert client.get(f"/trace/{trace_id}/export?format=pdf", headers=headers).status_code == 400
+    assert client.get(f"/trace/{trace_id}/export?format=pdf", headers=headers).status_code == 501
+    assert client.get(f"/trace/{trace_id}/export?format=json", headers=headers).status_code == 400
     assert client.get("/trace/TRC-UNKNOWN/export?format=csv", headers=headers).status_code == 404
+
+
+def test_trace_export_is_scoped_to_active_level(trace_env) -> None:
+    client, SessionFactory, headers = trace_env
+
+    with SessionFactory() as db:
+        _seed_trace_case(db)
+        db.add(
+            DatasetRow(
+                level=1,
+                seed=42,
+                active=False,
+                n_accounts=2,
+                n_payments=1,
+                n_rings=1,
+                start_ts=str(DAY_1),
+                end_ts=str(DAY_1 + pd.Timedelta(days=45)),
+            )
+        )
+        db.add_all(
+            [
+                AccountRow(
+                    level=1,
+                    account_id="A000101",
+                    bank_id="A",
+                    persona="elderly",
+                    opened_at=_ts(1, 0),
+                    initial_balance_paise=2_000_000,
+                ),
+                AccountRow(
+                    level=1,
+                    account_id="A000102",
+                    bank_id="G",
+                    persona="student",
+                    opened_at=_ts(1, 0),
+                    initial_balance_paise=0,
+                ),
+                PaymentRow(
+                    level=1,
+                    txn_id=10,
+                    ts=_ts(34, 10, 0),
+                    src_account="A000101",
+                    dst_account="A000102",
+                    amount_paise=1_000_000,
+                    channel="P2P",
+                    src_bank="A",
+                    # Intentionally differs from AccountRow.bank_id ("G") to verify the join.
+                    dst_bank="B",
+                ),
+                ComplaintRow(
+                    level=1,
+                    complaint_id="C0221",
+                    victim_account="A000101",
+                    txn_id=10,
+                    amount_paise=1_000_000,
+                    reported_at=_ts(34, 12, 0),
+                ),
+            ]
+        )
+        db.commit()
+
+    r_l3 = client.post("/trace", json={"complaint_id": "C0221", "rule": "fifo"}, headers=headers)
+    assert r_l3.status_code == 200
+    assert client.get("/trace/TRC-C0221-FIFO/export?format=csv", headers=headers).status_code == 200
+
+    with SessionFactory() as db:
+        db.get(DatasetRow, 3).active = False
+        db.get(DatasetRow, 1).active = True
+        db.commit()
+
+    # Level 3's cached trace must not leak when level 1 is active.
+    assert client.get("/trace/TRC-C0221-FIFO/export?format=csv", headers=headers).status_code == 404
+
+    r_l1 = client.post("/trace", json={"complaint_id": "C0221", "rule": "fifo"}, headers=headers)
+    assert r_l1.status_code == 200
+    assert r_l1.json()["freeze_list"] == [
+        {
+            "account_id": "A000102",
+            "bank": "G",
+            "tainted_held_paise": 1_000_000,
+            "recoverable_paise": 1_000_000,
+        }
+    ]
+    csv_l1 = client.get("/trace/TRC-C0221-FIFO/export?format=csv", headers=headers)
+    assert csv_l1.status_code == 200
+    rows = list(csv.DictReader(io.StringIO(csv_l1.text)))
+    assert [(r["account_id"], r["bank"]) for r in rows] == [("A000102", "G")]
+
+
+def test_trace_reported_before_payment_returns_400(trace_env) -> None:
+    client, SessionFactory, headers = trace_env
+    with SessionFactory() as db:
+        _seed_trace_case(db)
+        row = db.get(ComplaintRow, (3, "C0221"))
+        assert row is not None
+        row.reported_at = _ts(34, 9, 0)
+        db.commit()
+
+    resp = client.post("/trace", json={"complaint_id": "C0221", "rule": "fifo"}, headers=headers)
+    assert resp.status_code == 400
 
 
 def test_trace_returns_under_3s_on_level3_scale(trace_env) -> None:
