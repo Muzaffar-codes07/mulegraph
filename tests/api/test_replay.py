@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import queue
 import secrets
+import threading
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -182,6 +184,7 @@ def _seed_replay_day(db: Session) -> pd.DataFrame:
     # Deliberately insert out of chronological order to test ordering by (ts, txn_id).
     raw_payments = [
         (99, _ts(33, 23, 59), "A000001", "A000004", 10_000),  # day 33 -> excluded
+        (100, _ts(34, 0, 0), "A000001", "A000004", 12_000),  # day 34 00:00:00 -> excluded
         (104, _ts(34, 5, 10), "A000001", "A000004", 450_000),  # touches A000001 (queued)
         (102, _ts(34, 2, 30), "A000003", "A000004", 20_000),  # touches neither queued account
         (101, _ts(34, 0, 30), "A000002", "A000004", 15_000),  # before hour 1 queue -> touches=False
@@ -245,34 +248,86 @@ def test_replay_ws(replay_env) -> None:
         scores_df = _seed_replay_day(db)
 
     messages: list[dict[str, object]] = []
+    inbox: queue.Queue[tuple[float, dict[str, object]] | None] = queue.Queue()
+
     # Start at speed=5 (1 simulated hour = 5 real seconds) to verify real-time speed pacing.
-    t_start = time.monotonic()
     with client.websocket_connect(f"/ws/replay?day=34&speed=5&token={token}") as ws:
+
+        def _reader() -> None:
+            try:
+                while True:
+                    msg = ws.receive_json()
+                    inbox.put((time.monotonic(), msg))
+                    if msg.get("type") == "end":
+                        break
+            except WebSocketDisconnect:
+                pass
+            finally:
+                inbox.put(None)
+
+        reader = threading.Thread(target=_reader, daemon=True)
+        reader.start()
+
+        t_first_clock: float | None = None
         while True:
-            msg = ws.receive_json()
+            item = inbox.get(timeout=15.0)
+            assert item is not None, "WebSocket closed before hour 1 queue"
+            t_msg, msg = item
             messages.append(msg)
+            if msg["type"] == "clock" and t_first_clock is None:
+                t_first_clock = t_msg
             if msg["type"] == "queue":
-                t_hour1 = time.monotonic() - t_start
-                # Pause right after hour 1 queue and ensure pause holds back the stream.
+                assert t_first_clock is not None
+                t_hour1 = t_msg - t_first_clock
+                # Pause after hour 1 queue, switch speed, and verify no stream messages arrive.
                 ws.send_json({"type": "pause"})
                 ws.send_json({"type": "speed", "value": 0.06})
+                time.sleep(0.05)
+                while True:
+                    try:
+                        extra = inbox.get_nowait()
+                    except queue.Empty:
+                        break
+                    assert extra is not None
+                    messages.append(extra[1])
+
                 t_pause_start = time.monotonic()
-                time.sleep(0.45)
+                paused_msgs: list[dict[str, object]] = []
+                pause_deadline = t_pause_start + 0.45
+                while True:
+                    remaining = pause_deadline - time.monotonic()
+                    if remaining <= 0:
+                        break
+                    try:
+                        extra = inbox.get(timeout=remaining)
+                    except queue.Empty:
+                        break
+                    assert extra is not None
+                    paused_msgs.append(extra[1])
+                assert [m for m in paused_msgs if m["type"] in {"clock", "payment", "queue"}] == []
+
                 ws.send_json({"type": "resume"})
                 t_resumed = time.monotonic()
                 break
 
+        post_resume_messages: list[dict[str, object]] = []
         while True:
-            msg = ws.receive_json()
+            item = inbox.get(timeout=15.0)
+            assert item is not None, "WebSocket closed before end message"
+            t_msg, msg = item
             messages.append(msg)
+            post_resume_messages.append(msg)
             if msg["type"] == "end":
-                t_end = time.monotonic()
+                t_end = t_msg
                 break
 
+        reader.join(timeout=2.0)
+
     assert 4.5 <= t_hour1 <= 7.0
-    # 23 remaining simulated hours at speed=0.06s/h take ~1.38s after resume.
-    assert t_end - t_resumed >= 1.1
+    # 23 remaining simulated hours at speed=0.06s/h take ~1.38s after resume (not ~115s at speed=5).
+    assert 1.1 <= t_end - t_resumed < 5.0
     assert t_resumed - t_pause_start >= 0.44
+    assert {"clock", "payment", "queue", "end"}.issubset({m["type"] for m in post_resume_messages})
 
     clocks = [m for m in messages if m["type"] == "clock"]
     payments = [m for m in messages if m["type"] == "payment"]
