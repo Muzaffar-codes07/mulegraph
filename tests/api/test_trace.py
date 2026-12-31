@@ -5,8 +5,10 @@ from __future__ import annotations
 import csv
 import io
 import json
+import re
 import secrets
 import time
+import zlib
 from datetime import datetime
 from pathlib import Path
 
@@ -37,6 +39,17 @@ def _migrated_session_factory(db_url: str) -> tuple[sessionmaker, object]:
     command.upgrade(cfg, "head")
     engine = make_engine(db_url)
     return sessionmaker(bind=engine, autoflush=False, autocommit=False), engine
+
+
+def _pdf_text_and_objects(pdf_bytes: bytes) -> bytes:
+    """Return raw PDF bytes concatenated with any FlateDecode streams decompressed."""
+    parts = [pdf_bytes]
+    for stream in re.findall(rb"stream\r?\n(.*?)\r?\nendstream", pdf_bytes, flags=re.S):
+        try:
+            parts.append(zlib.decompress(stream))
+        except zlib.error:
+            pass
+    return b"\n".join(parts)
 
 
 @pytest.fixture()
@@ -283,7 +296,18 @@ def test_trace_csv_export_and_auth_validation(trace_env) -> None:
         for r in rows
     ] == traced["freeze_list"]
 
-    assert client.get(f"/trace/{trace_id}/export?format=pdf", headers=headers).status_code == 501
+    pdf_res = client.get(f"/trace/{trace_id}/export?format=pdf", headers=headers)
+    assert pdf_res.status_code == 200
+    assert pdf_res.headers["content-type"].startswith("application/pdf")
+    assert f"{trace_id}.pdf" in pdf_res.headers["content-disposition"]
+    assert pdf_res.content.startswith(b"%PDF-")
+    assert b"%%EOF" in pdf_res.content[-64:]
+    pdf_decoded = _pdf_text_and_objects(pdf_res.content)
+    assert b"/Type /Pages" in pdf_decoded
+    assert b"/Count 1" in pdf_decoded
+
+    assert client.get(f"/trace/{trace_id}/export?format=pdf").status_code == 401
+    assert client.get("/trace/TRC-UNKNOWN/export?format=pdf", headers=headers).status_code == 404
     assert client.get(f"/trace/{trace_id}/export?format=json", headers=headers).status_code == 400
     assert client.get("/trace/TRC-UNKNOWN/export?format=csv", headers=headers).status_code == 404
 
@@ -358,6 +382,7 @@ def test_trace_export_is_scoped_to_active_level(trace_env) -> None:
 
     # Level 3's cached trace must not leak when level 1 is active.
     assert client.get("/trace/TRC-C0221-FIFO/export?format=csv", headers=headers).status_code == 404
+    assert client.get("/trace/TRC-C0221-FIFO/export?format=pdf", headers=headers).status_code == 404
 
     r_l1 = client.post("/trace", json={"complaint_id": "C0221", "rule": "fifo"}, headers=headers)
     assert r_l1.status_code == 200
@@ -373,6 +398,10 @@ def test_trace_export_is_scoped_to_active_level(trace_env) -> None:
     assert csv_l1.status_code == 200
     rows = list(csv.DictReader(io.StringIO(csv_l1.text)))
     assert [(r["account_id"], r["bank"]) for r in rows] == [("A000102", "G")]
+    pdf_l1 = client.get("/trace/TRC-C0221-FIFO/export?format=pdf", headers=headers)
+    assert pdf_l1.status_code == 200
+    assert pdf_l1.content.startswith(b"%PDF-")
+    assert re.search(rb"/Count\s+1\b", _pdf_text_and_objects(pdf_l1.content))
 
 
 def test_trace_reported_before_payment_returns_400(trace_env) -> None:
@@ -482,3 +511,81 @@ def test_trace_returns_under_3s_on_level3_scale(trace_env) -> None:
     assert res.status_code == 200
     assert len(res.json()["freeze_list"]) == 2
     assert elapsed < 3.0
+
+
+def test_trace_pdf_export_handles_empty_freeze_list(trace_env) -> None:
+    client, SessionFactory, headers = trace_env
+    with SessionFactory() as db:
+        db.add(
+            DatasetRow(
+                level=3,
+                seed=42,
+                active=True,
+                n_accounts=2,
+                n_payments=1,
+                n_rings=1,
+                start_ts=str(DAY_1),
+                end_ts=str(DAY_1 + pd.Timedelta(days=45)),
+            )
+        )
+        db.add_all(
+            [
+                AccountRow(
+                    level=3,
+                    account_id="A000001",
+                    bank_id="A",
+                    persona="elderly",
+                    opened_at=_ts(1, 0),
+                    initial_balance_paise=1_000_000,
+                ),
+                AccountRow(
+                    level=3,
+                    account_id="A000002",
+                    bank_id="B",
+                    persona="student",
+                    opened_at=_ts(1, 0),
+                    initial_balance_paise=0,
+                ),
+                PaymentRow(
+                    level=3,
+                    txn_id=10,
+                    ts=_ts(34, 10, 0),
+                    src_account="A000001",
+                    dst_account="A000002",
+                    amount_paise=500_000,
+                    channel="P2P",
+                    src_bank="A",
+                    dst_bank="B",
+                ),
+                PaymentRow(
+                    level=3,
+                    txn_id=11,
+                    ts=_ts(34, 10, 5),
+                    src_account="A000002",
+                    dst_account="CASH_B",
+                    amount_paise=500_000,
+                    channel="CASH_OUT",
+                    src_bank="B",
+                    dst_bank="B",
+                ),
+                ComplaintRow(
+                    level=3,
+                    complaint_id="C0300",
+                    victim_account="A000001",
+                    txn_id=10,
+                    amount_paise=500_000,
+                    reported_at=_ts(34, 12, 0),
+                ),
+            ]
+        )
+        db.commit()
+
+    traced = client.post("/trace", json={"complaint_id": "C0300", "rule": "fifo"}, headers=headers)
+    assert traced.status_code == 200
+    assert traced.json()["freeze_list"] == []
+
+    pdf_res = client.get("/trace/TRC-C0300-FIFO/export?format=pdf", headers=headers)
+    assert pdf_res.status_code == 200
+    assert pdf_res.headers["content-type"].startswith("application/pdf")
+    assert pdf_res.content.startswith(b"%PDF-")
+    assert b"/Count 1" in _pdf_text_and_objects(pdf_res.content)
