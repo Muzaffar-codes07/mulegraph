@@ -1,0 +1,91 @@
+{
+  "exp": "e5",
+  "data": "AMLworld HI-Small",
+  "part": "test",
+  "mule_share": 0.0018,
+  "seeds": [
+    42,
+    43,
+    44
+  ],
+  "rows": [
+    {
+      "model": "mulegraph",
+      "pr_auc": 0.0752
+    },
+    {
+      "model": "per_account",
+      "pr_auc": 0.0146
+    },
+    {
+      "model": "per_account_same_days",
+      "pr_auc": 0.0684
+    },
+    {
+      "model": "rules",
+      "pr_auc": 0.0036
+    }
+  ],
+  "details": [
+    {
+      "seed": 42,
+      "model": "mulegraph",
+      "pr_auc": 0.0782
+    },
+    {
+      "seed": 42,
+      "model": "per_account",
+      "pr_auc": 0.0148
+    },
+    {
+      "seed": 42,
+      "model": "per_account_same_days",
+      "pr_auc": 0.0666
+    },
+    {
+      "seed": 42,
+      "model": "rules",
+      "pr_auc": 0.0036
+    },
+    {
+      "seed": 43,
+      "model": "mulegraph",
+      "pr_auc": 0.0736
+    },
+    {
+      "seed": 43,
+      "model": "per_account",
+      "pr_auc": 0.0148
+    },
+    {
+      "seed": 43,
+      "model": "per_account_same_days",
+      "pr_auc": 0.0708
+    },
+    {
+      "seed": 43,
+      "model": "rules",
+      "pr_auc": 0.0036
+    },
+    {
+      "seed": 44,
+      "model": "mulegraph",
+      "pr_auc": 0.074
+    },
+    {
+      "seed": 44,
+      "model": "per_account",
+      "pr_auc": 0.0143
+    },
+    {
+      "seed": 44,
+      "model": "per_account_same_days",
+      "pr_auc": 0.0677
+    },
+    {
+      "seed": 44,
+      "model": "rules",
+      "pr_auc": 0.0036
+    }
+  ]
+}
