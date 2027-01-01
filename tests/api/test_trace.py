@@ -22,10 +22,13 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from api.app.auth import create_access_token, seed_default_users
 from api.app.db import get_db, make_engine
+from api.app.loader import load_dataset_into_db
 from api.app.main import app
 from api.app.models import AccountRow, ComplaintRow, DatasetRow, PaymentRow, UserRow
 from api.app.routers.trace import _TRACE_CACHE
+from mulegraph import io as tables
 from mulegraph.days import DAY_1
+from mulegraph.sim import SimConfig, World
 from mulegraph.trace import Complaint, trace
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -402,6 +405,148 @@ def test_trace_export_is_scoped_to_active_level(trace_env) -> None:
     assert pdf_l1.status_code == 200
     assert pdf_l1.content.startswith(b"%PDF-")
     assert re.search(rb"/Count\s+1\b", _pdf_text_and_objects(pdf_l1.content))
+
+
+def _add_payments(db: Session, *rows: tuple, level: int = 3) -> None:
+    """Payments from (txn_id, ts, from, to, paise)."""
+    for txn_id, ts, src, dst, amount in rows:
+        db.add(
+            PaymentRow(
+                level=level,
+                txn_id=txn_id,
+                ts=ts,
+                src_account=src,
+                dst_account=dst,
+                amount_paise=amount,
+                channel="P2P",
+                src_bank="A",
+                dst_bank="A",
+            )
+        )
+    db.commit()
+
+
+def test_trace_loads_only_payments_of_accounts_the_money_can_reach(trace_env, monkeypatch) -> None:
+    client, SessionFactory, headers = trace_env
+    with SessionFactory() as db:
+        _seed_trace_case(db)
+        _add_payments(
+            db,
+            (8, _ts(34, 10, 5), "A015520", "A012000", 0),  # before stolen money got to A015520
+            (9, _ts(34, 12, 0), "A012000", "A008812", 0),  # so there is none in A012000 either
+            (10, _ts(34, 12, 30), "A019002", "A012000", 0),  # a shop ends the trail
+            (11, _ts(34, 9, 0), "A012000", "A010482", 0),  # before the scam
+            (12, _ts(34, 11, 20), "A012000", "CASH_C", 0),  # a cash machine ends it too
+            (13, _ts(34, 14, 0), "A015520", "A012000", 0),  # after the report
+            (14, _ts(34, 12, 1), "A015520", "A000102", 0),
+            (15, _ts(34, 12, 2), "A000102", "A000103", 0),
+            (16, _ts(34, 12, 3), "A000103", "A000104", 0),
+            (17, _ts(34, 12, 4), "A000104", "A000105", 0),  # the fifth hop, one too many
+            (18, _ts(34, 12, 5), "A000105", "A008812", 0),
+        )
+        _add_payments(db, (1, _ts(34, 11, 0), "A010482", "A012000", 0), level=1)
+
+    loaded = []
+
+    def recording_trace(complaint, payments, *args, **kwargs):
+        loaded.append(sorted(payments["txn_id"]))
+        return trace(complaint, payments, *args, **kwargs)
+
+    monkeypatch.setattr("api.app.routers.trace.trace", recording_trace)
+    res = client.post("/trace", json={"complaint_id": "C0221"}, headers=headers)
+    assert res.status_code == 200
+    assert loaded == [[1, 2, 3, 4, 5, 6, 8, 14, 15, 16, 17]]
+
+
+def test_trace_follows_money_that_arrives_sooner_by_a_longer_way(trace_env) -> None:
+    """A010482 pays A009114 at 10:30, but some of the money is there at 10:25, through A015520."""
+    client, SessionFactory, headers = trace_env
+    with SessionFactory() as db:
+        _seed_trace_case(db)
+        _add_payments(
+            db,
+            (12, _ts(34, 10, 25), "A015520", "A009114", 1_000_000),  # 900,000 of it is stolen
+            (13, _ts(34, 10, 27), "A009114", "A012000", 500_000),  # its own 150,000 goes first
+        )
+    res = client.post("/trace", json={"complaint_id": "C0221"}, headers=headers)
+    held = {x["account_id"]: x["tainted_held_paise"] for x in res.json()["freeze_list"]}
+    assert held["A012000"] == 350_000  # its own 900,000 pays for what it sends at 11:00
+
+
+def test_trace_counts_payments_in_the_same_second_as_the_money_or_the_report(trace_env) -> None:
+    client, SessionFactory, headers = trace_env
+    with SessionFactory() as db:
+        _seed_trace_case(db)
+        _add_payments(
+            db,
+            (12, _ts(34, 10, 30), "A009114", "A012000", 500_000),  # A009114 is paid at 10:30
+            (13, _ts(34, 13, 0), "A012000", "A008812", 600_000),  # the report is at 13:00
+        )
+    res = client.post("/trace", json={"complaint_id": "C0221"}, headers=headers)
+    freeze = {x["account_id"]: x for x in res.json()["freeze_list"]}
+    # 450,000 of the 500,000 is stolen, and 150,000 of that is in the payment at 13:00.
+    assert freeze["A012000"]["tainted_held_paise"] == 300_000
+    assert freeze["A012000"]["recoverable_paise"] == 300_000
+
+
+def test_trace_gives_the_same_result_as_loading_everything(trace_env, tmp_path: Path) -> None:
+    """For every toy complaint, and for many other payments as if someone had reported them."""
+    client, SessionFactory, headers = trace_env
+    folder = tmp_path / "toy_seed42"
+    World(SimConfig.for_level(3, seed=42, toy=True)).run().write(folder)
+    payments = tables.read_table(folder, tables.PAYMENTS)
+    start = tables.read_table(folder, tables.ACCOUNTS).set_index("account_id")[
+        "initial_balance_paise"
+    ]
+
+    other = tmp_path / "toy_level1"  # the same account and payment IDs, in the same tables
+    World(SimConfig.for_level(1, seed=42, toy=True)).run().write(other)
+
+    with SessionFactory() as db:
+        load_dataset_into_db(db, folder)
+        load_dataset_into_db(db, other, activate=False)
+        toy_complaints = db.query(ComplaintRow).filter(ComplaintRow.level == 3).count()
+        loaded = db.query(PaymentRow).filter(PaymentRow.level == 3, PaymentRow.channel == "P2P")
+        for p in loaded.order_by(PaymentRow.ts).all()[::20]:
+            db.add(
+                ComplaintRow(
+                    level=3,
+                    complaint_id=f"X{p.txn_id}",
+                    victim_account=p.src_account,
+                    txn_id=p.txn_id,
+                    amount_paise=p.amount_paise,
+                    reported_at=p.ts + pd.Timedelta(hours=72),
+                )
+            )
+        db.commit()
+        rows = db.query(ComplaintRow).filter(ComplaintRow.level == 3).all()
+        cases = [(c, db.get(PaymentRow, (3, c.txn_id))) for c in rows]
+    assert toy_complaints > 0
+    assert len(cases) > toy_complaints + 50
+
+    for row, paid in cases:
+        past = payments[payments["ts"] <= row.reported_at]
+        balances = start.add(past.groupby("dst_account")["amount_paise"].sum(), fill_value=0)
+        balances = balances.sub(past.groupby("src_account")["amount_paise"].sum(), fill_value=0)
+        complaint = Complaint(
+            paid.dst_account, pd.Timestamp(paid.ts), row.amount_paise, pd.Timestamp(row.reported_at)
+        )
+        for rule in ("fifo", "proportional"):
+            expected = trace(complaint, payments, balances.astype("int64"), rule=rule)
+            links = expected.edges.groupby(["src", "dst"])["tainted"].sum().to_dict()
+            reported = (row.victim_account, paid.dst_account)
+            links[reported] = links.get(reported, 0) + row.amount_paise
+
+            body = client.post(
+                "/trace", json={"complaint_id": row.complaint_id, "rule": rule}, headers=headers
+            ).json()
+            found = {(x["source"], x["target"]): x["amount_paise"] for x in body["links"]}
+            assert found == links, (row.complaint_id, rule)
+            assert [tuple(x.values()) for x in body["freeze_list"]] == list(
+                expected.freeze_list.itertuples(index=False, name=None)
+            )
+            assert body["lost_to_cashout_paise"] == expected.lost_to_cashout
+            assert body["untraced_paise"] == expected.untraced
 
 
 def test_trace_reported_before_payment_returns_400(trace_env) -> None:

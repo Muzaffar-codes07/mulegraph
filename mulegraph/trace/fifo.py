@@ -16,6 +16,7 @@ EDGE_COLUMNS = ["src", "dst", "ts", "amount", "tainted", "hop"]
 FREEZE_COLUMNS = ["account_id", "bank_id", "tainted_held", "recoverable"]
 
 WEEK = pd.Timedelta(days=7)
+MAX_HOPS = 4
 
 # Part of an account's money: paise, and when it arrived if it is stolen (None if it is not).
 Lot = tuple[int, pd.Timestamp | None]
@@ -48,9 +49,8 @@ def trace(
     complaint: Complaint,
     payments: pd.DataFrame,
     balances: pd.Series,
-    scores: pd.Series | None = None,
     rule: str = "fifo",
-    max_hops: int = 4,
+    max_hops: int = MAX_HOPS,
     window: pd.Timedelta = WEEK,
 ) -> TraceResult:
     """Follow one reported payment until the moment it was reported.
@@ -59,7 +59,6 @@ def trace(
     rule: "fifo" or "proportional", explained at the top of this file.
     max_hops: counted from the account the victim paid, which is hop 0.
     window: how long stolen money may wait in an account and still be followed.
-    scores: not used yet. #71 adds it.
     """
     if rule not in RULES:
         raise ValueError(f"unknown rule {rule!r}: use one of {', '.join(RULES)}")
