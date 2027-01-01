@@ -5,10 +5,13 @@ from __future__ import annotations
 import csv
 import io
 from collections import OrderedDict, defaultdict
+from dataclasses import dataclass
 from datetime import datetime
+from pathlib import Path
 from threading import Lock
 from typing import Annotated, Literal
 
+import jinja2
 import pandas as pd
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from pydantic import BaseModel
@@ -30,8 +33,22 @@ from mulegraph.trace import Complaint, trace
 router = APIRouter(tags=["trace"])
 
 MAX_CACHED_TRACES = 128
+_TEMPLATE_DIR = Path(__file__).resolve().parents[1] / "templates"
+_TEMPLATE_ENV = jinja2.Environment(
+    loader=jinja2.FileSystemLoader(_TEMPLATE_DIR),
+    autoescape=jinja2.select_autoescape(["html"]),
+)
 
-_TRACE_CACHE: OrderedDict[tuple[int, str], TraceResponse] = OrderedDict()
+
+@dataclass(frozen=True)
+class _CachedTrace:
+    response: TraceResponse
+    complaint_id: str
+    victim_account: str
+    rule: str
+
+
+_TRACE_CACHE: OrderedDict[tuple[int, str], _CachedTrace] = OrderedDict()
 _CACHE_LOCK = Lock()
 
 
@@ -84,8 +101,8 @@ def _fallback_bank(account_id: str) -> str:
     return ""
 
 
-def _cache_trace(level: int, item: TraceResponse) -> None:
-    key = (level, item.trace_id)
+def _cache_trace(level: int, item: _CachedTrace) -> None:
+    key = (level, item.response.trace_id)
     with _CACHE_LOCK:
         _TRACE_CACHE[key] = item
         _TRACE_CACHE.move_to_end(key)
@@ -93,7 +110,7 @@ def _cache_trace(level: int, item: TraceResponse) -> None:
             _TRACE_CACHE.popitem(last=False)
 
 
-def _get_cached_trace(level: int, trace_id: str) -> TraceResponse | None:
+def _get_cached_trace(level: int, trace_id: str) -> _CachedTrace | None:
     key = (level, trace_id)
     with _CACHE_LOCK:
         item = _TRACE_CACHE.get(key)
@@ -344,27 +361,48 @@ def run_trace(
         links=links,
         freeze_list=freeze_list,
     )
-    _cache_trace(dataset.level, response)
+    _cache_trace(
+        dataset.level,
+        _CachedTrace(
+            response=response,
+            complaint_id=complaint_row.complaint_id,
+            victim_account=complaint_row.victim_account,
+            rule=body.rule,
+        ),
+    )
     return response
+
+
+def _render_freeze_pdf(cached: _CachedTrace, investigator_name: str) -> bytes:
+    template = _TEMPLATE_ENV.get_template("freeze_request.html")
+    payload = cached.response.model_dump()
+    payload.update(
+        {
+            "as_of": cached.response.as_of.isoformat(),
+            "complaint_id": cached.complaint_id,
+            "victim_account": cached.victim_account,
+            "rule": cached.rule,
+            "investigator_name": investigator_name,
+        }
+    )
+    html = template.render(**payload)
+    from weasyprint import HTML
+
+    return HTML(string=html).write_pdf()
 
 
 @router.get("/trace/{trace_id}/export")
 def export_trace(
     trace_id: str,
-    _user: Annotated[UserRow, Depends(get_current_user)],
+    user: Annotated[UserRow, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
     format: Annotated[str, Query()] = "csv",
 ) -> Response:
     fmt = format.lower()
-    if fmt == "pdf":
-        raise HTTPException(
-            status_code=status.HTTP_501_NOT_IMPLEMENTED,
-            detail="PDF export is not implemented yet",
-        )
-    if fmt != "csv":
+    if fmt not in {"csv", "pdf"}:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Unsupported export format {format!r}; only 'csv' is supported",
+            detail=f"Unsupported export format {format!r}; expected 'csv' or 'pdf'",
         )
     dataset = db.scalar(select(DatasetRow).where(DatasetRow.active.is_(True)))
     if dataset is None:
@@ -372,11 +410,19 @@ def export_trace(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="No active dataset loaded",
         )
-    traced = _get_cached_trace(dataset.level, trace_id)
-    if traced is None:
+    cached = _get_cached_trace(dataset.level, trace_id)
+    if cached is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Trace {trace_id!r} not found",
+        )
+
+    if fmt == "pdf":
+        pdf_bytes = _render_freeze_pdf(cached, user.name)
+        return Response(
+            content=pdf_bytes,
+            media_type="application/pdf",
+            headers={"Content-Disposition": f'attachment; filename="{trace_id}.pdf"'},
         )
 
     buf = io.StringIO()
@@ -386,7 +432,7 @@ def export_trace(
         lineterminator="\n",
     )
     writer.writeheader()
-    for row in traced.freeze_list:
+    for row in cached.response.freeze_list:
         writer.writerow(row.model_dump())
 
     return Response(
