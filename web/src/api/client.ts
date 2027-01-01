@@ -1,4 +1,10 @@
-import type { HealthResponse, LoginRequest, LoginResponse } from "./types";
+import type {
+  AlertsResponse,
+  HealthResponse,
+  LoginRequest,
+  LoginResponse,
+  ModelName,
+} from "./types";
 
 const API_URL = import.meta.env.VITE_API_URL ?? "http://localhost:8000";
 
@@ -33,6 +39,25 @@ export function isMockMode(): boolean {
   return import.meta.env.VITE_USE_MOCKS === "true";
 }
 
+function formatErrorDetail(detail: unknown, status: number): string {
+  if (typeof detail === "string" && detail.trim()) {
+    return detail;
+  }
+  if (Array.isArray(detail)) {
+    const messages = detail
+      .map((item) =>
+        typeof item === "object" && item !== null && "msg" in item
+          ? String((item as { msg: unknown }).msg)
+          : String(item),
+      )
+      .filter(Boolean);
+    if (messages.length > 0) {
+      return messages.join("; ");
+    }
+  }
+  return `Request failed with status ${status}`;
+}
+
 function handleErrorStatus(status: number, path: string, detail: string): never {
   if (status === 401 && path !== "/auth/login") {
     unauthorizedHandler?.();
@@ -56,27 +81,25 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
     const { mockFetch } = await import("./mock");
     const res = await mockFetch(path, requestInit);
     if (res.status >= 400) {
-      const detail =
+      const rawDetail =
         typeof res.body === "object" && res.body !== null && "detail" in res.body
-          ? String((res.body as { detail: unknown }).detail)
-          : `Request failed with status ${res.status}`;
-      handleErrorStatus(res.status, path, detail);
+          ? (res.body as { detail: unknown }).detail
+          : undefined;
+      handleErrorStatus(res.status, path, formatErrorDetail(rawDetail, res.status));
     }
     return res.body as T;
   }
 
   const response = await fetch(`${API_URL}${path}`, requestInit);
   if (!response.ok) {
-    let detail = `Request failed with status ${response.status}`;
+    let rawDetail: unknown;
     try {
       const errBody = (await response.json()) as { detail?: unknown };
-      if (errBody.detail) {
-        detail = String(errBody.detail);
-      }
+      rawDetail = errBody.detail;
     } catch {
       // Ignore non-JSON error bodies.
     }
-    handleErrorStatus(response.status, path, detail);
+    handleErrorStatus(response.status, path, formatErrorDetail(rawDetail, response.status));
   }
   return (await response.json()) as T;
 }
@@ -90,4 +113,21 @@ export function loginRequest(credentials: LoginRequest): Promise<LoginResponse> 
 
 export function fetchHealth(): Promise<HealthResponse> {
   return api<HealthResponse>("/health");
+}
+
+export interface AlertsParams {
+  day: number;
+  model: ModelName;
+  at?: string;
+}
+
+export function fetchAlerts(params: AlertsParams, signal?: AbortSignal): Promise<AlertsResponse> {
+  const query = new URLSearchParams({
+    day: String(params.day),
+    model: params.model,
+  });
+  if (params.at) {
+    query.set("at", params.at);
+  }
+  return api<AlertsResponse>(`/alerts?${query.toString()}`, { signal });
 }

@@ -1,5 +1,6 @@
+import alertsFixture from "./fixtures/alerts.json";
 import authFixture from "./fixtures/auth.json";
-import type { HealthResponse, LoginRequest, LoginResponse, Role } from "./types";
+import type { AlertsResponse, HealthResponse, LoginRequest, LoginResponse, Role } from "./types";
 
 interface MockUser {
   username: string;
@@ -15,6 +16,7 @@ export interface MockResponse {
 }
 
 const MOCK_USERS = authFixture.users as MockUser[];
+const MOCK_ALERTS = alertsFixture as AlertsResponse;
 
 export async function mockFetch(path: string, init?: RequestInit): Promise<MockResponse> {
   const url = new URL(path, "http://mock.local");
@@ -45,6 +47,16 @@ export async function mockFetch(path: string, init?: RequestInit): Promise<MockR
   const auth = headers.get("Authorization");
   if (!auth?.startsWith("Bearer ")) {
     return { status: 401, body: { detail: "Not authenticated." } };
+  }
+
+  if (url.pathname === "/alerts" && method === "GET") {
+    const dayParam = url.searchParams.get("day");
+    const day = dayParam ? Number(dayParam) : MOCK_ALERTS.day;
+    const body: AlertsResponse = {
+      ...MOCK_ALERTS,
+      day: Number.isFinite(day) ? day : MOCK_ALERTS.day,
+    };
+    return { status: 200, body };
   }
 
   return { status: 404, body: { detail: `Mock route not implemented: ${method} ${url.pathname}` } };
