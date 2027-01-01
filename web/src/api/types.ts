@@ -1,25 +1,24 @@
 // What each screen gets from the API, with the field names from #103.
 // Money is integer paise. Times are simulated IST with no timezone, such as "2026-07-04T23:10:00".
 
+import type { components } from "./schema";
+
+type Schemas = components["schemas"];
+type Narrow<T, O extends { [K in keyof O]: K extends keyof T ? T[K] : never }> = Omit<
+  T,
+  keyof O
+> &
+  O;
+
 export type Role = "investigator" | "admin";
 
 // POST /auth/login
-export interface LoginRequest {
-  username: string;
-  password: string;
-}
-
-export interface LoginResponse {
-  access_token: string;
-  role: Role;
-  name: string;
-}
+export type LoginRequest = Schemas["LoginRequest"];
+export type LoginResponse = Narrow<Schemas["LoginResponse"], { role: Role }>;
 
 // GET /health
-export interface HealthResponse {
-  status: string;
-  level: number | null;
-}
+export type HealthResponse = Schemas["Health"];
+
 export type BankId = "A" | "B" | "C" | "D" | "E" | "F" | "G" | "H";
 export type Persona = "student" | "salaried" | "shopkeeper" | "elderly" | "merchant" | "cash_sink";
 export type CaseStatus = "NEW" | "FROZEN" | "FALSE";
@@ -27,21 +26,12 @@ export type CaseAction = "freeze" | "false_alarm" | "note" | "reopen";
 export type ModelName = "mulegraph" | "per_account" | "rules";
 
 // GET /alerts
-export interface AlertItem {
-  rank: number;
-  account_id: string;
-  bank: BankId;
-  persona: Persona;
-  score: number;
-  status: CaseStatus;
-  top_reason: string;
-}
+export type AlertItem = Narrow<
+  Schemas["AlertItem"],
+  { bank: BankId; persona: Persona; status: CaseStatus }
+>;
 
-export interface AlertsResponse {
-  day: number;
-  at: string;
-  items: AlertItem[];
-}
+export type AlertsResponse = Narrow<Schemas["AlertsResponse"], { items: AlertItem[] }>;
 
 // GET /accounts/{id}
 export interface Reason {
