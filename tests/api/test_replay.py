@@ -424,3 +424,29 @@ def test_replay_ws_caps_payments_at_30_per_second(replay_env) -> None:
     for idx, t0 in enumerate(payment_times):
         in_window = sum(1 for t in payment_times[idx:] if t - t0 < 1.0)
         assert in_window <= 30
+
+
+def test_replay_start_does_not_block_other_requests(replay_env, monkeypatch) -> None:
+    client, _, token = replay_env
+    loading, release, finished = threading.Event(), threading.Event(), []
+
+    def slow_load(*args, **kwargs):
+        loading.set()
+        finished.append(release.wait(timeout=5))
+        return None
+
+    monkeypatch.setattr("api.app.replay._load_replay_day", slow_load)
+
+    def connect() -> None:
+        with pytest.raises(WebSocketDisconnect):
+            with client.websocket_connect(f"/ws/replay?day=34&speed=1&token={token}"):
+                pass
+
+    with client:
+        starter = threading.Thread(target=connect)
+        starter.start()
+        assert loading.wait(timeout=5)
+        assert client.get("/health").status_code == 200
+        release.set()
+        starter.join(timeout=5)
+    assert finished == [True]
