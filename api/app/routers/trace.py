@@ -17,7 +17,6 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, aliased
-from weasyprint import HTML
 
 from api.app.auth import get_current_user
 from api.app.db import get_db
@@ -387,6 +386,8 @@ def _render_freeze_pdf(cached: _CachedTrace, investigator_name: str) -> bytes:
         }
     )
     html = template.render(**payload)
+    from weasyprint import HTML
+
     return HTML(string=html).write_pdf()
 
 
