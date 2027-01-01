@@ -235,7 +235,7 @@ async def replay_ws(
         await websocket.close(code=1008)
         return
 
-    data = _load_replay_day(db, day=day, model=model)
+    data = await asyncio.to_thread(_load_replay_day, db, day=day, model=model)
     if data is None:
         await websocket.close(code=1008)
         return
