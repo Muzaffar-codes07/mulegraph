@@ -1,9 +1,28 @@
 import numpy as np
 import pandas as pd
+import pytest
 
 from mulegraph.io import FEATURE_COLUMNS
+from mulegraph.models import rules
 from mulegraph.models.base import BaseScorer, Checkpoint
 from mulegraph.models.rules import RulesScorer
+
+FIXED_THRESHOLDS = {
+    "PASS_THROUGH_MIN": 0.8,
+    "DWELL_MAX_MIN": 60,
+    "NEW_SENDERS_MIN": 5,
+    "DORMANT_DAYS_MIN": 20,
+    "BIG_IN_RUPEES": 50_000,
+    "FAN_OUT_MIN": 4,
+    "ROUND_SHARE_MIN": 0.5,
+}
+
+
+@pytest.fixture
+def fixed_thresholds(monkeypatch):
+    for name, value in FIXED_THRESHOLDS.items():
+        monkeypatch.setattr(rules, name, value)
+
 
 QUIET = {
     "pass_through_24h": 0.0,
@@ -39,7 +58,7 @@ def toy() -> Checkpoint:
     return Checkpoint(ts=pd.Timestamp(2026, 7, 1, 12), features=frame)
 
 
-def test_rules_on_toy():
+def test_rules_on_toy(fixed_thresholds):
     cp = toy()
     scorer = RulesScorer()
     assert isinstance(scorer, BaseScorer)
@@ -57,7 +76,7 @@ def test_rules_on_toy():
     assert scores["r3"] > scores["r2"] > scores["r1"]
 
 
-def test_thresholds_are_inclusive():
+def test_thresholds_are_inclusive(fixed_thresholds):
     cp = toy()
     f = cp.features
     f.loc["quiet", ["pass_through_24h", "dwell_median_min"]] = [0.8, 60]
@@ -67,7 +86,7 @@ def test_thresholds_are_inclusive():
     assert not fired.loc["r1", "R1"]
 
 
-def test_r3_needs_both_dormancy_and_money():
+def test_r3_needs_both_dormancy_and_money(fixed_thresholds):
     cp = toy()
     f = cp.features
     f.loc["quiet", ["dormant_days_before", "in_amt_24h"]] = [19, np.log1p(90_000)]
