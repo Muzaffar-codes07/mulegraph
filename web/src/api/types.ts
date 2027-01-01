@@ -152,3 +152,8 @@ export interface ResultsResponse {
   e1: { exp: string; level: number; run_id: string; rows: ResultRow[] };
   e2: { exp: string; run_id: string; rows: LevelResultRow[] };
 }
+
+// POST /admin/level and POST /admin/reset
+export type SwitchLevelRequest = Schemas["SwitchLevelRequest"];
+export type SwitchLevelResponse = Schemas["SwitchLevelResponse"];
+export type ResetCasesResponse = Schemas["ResetCasesResponse"];
