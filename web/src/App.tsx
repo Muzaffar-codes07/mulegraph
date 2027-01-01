@@ -10,6 +10,7 @@ import { AlertsPage } from "./pages/Alerts";
 import { LoginPage } from "./pages/Login";
 import { PlaceholderPage } from "./pages/PlaceholderPage";
 import { ReplayPage } from "./pages/Replay";
+import { SettingsPage } from "./pages/Settings";
 import { TracePage } from "./pages/Trace";
 
 function RequireAuth({ children }: { children: ReactElement }) {
@@ -80,11 +81,7 @@ export function App() {
             path="/settings"
             element={
               <RequireAdmin>
-                <PlaceholderPage
-                  title="Settings"
-                  description="Switch active dataset level and reset case data."
-                  ticket="#61"
-                />
+                <SettingsPage />
               </RequireAdmin>
             }
           />
