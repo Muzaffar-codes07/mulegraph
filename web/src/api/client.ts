@@ -6,6 +6,8 @@ import type {
   LoginRequest,
   LoginResponse,
   ModelName,
+  ResetCasesResponse,
+  SwitchLevelResponse,
 } from "./types";
 
 const API_URL = import.meta.env.VITE_API_URL ?? "http://localhost:8000";
@@ -145,5 +147,18 @@ export function fetchAccountGraph(
 ): Promise<AccountGraphResponse> {
   return api<AccountGraphResponse>(`/accounts/${encodeURIComponent(accountId)}/graph?hops=${hops}`, {
     signal,
+  });
+}
+
+export function switchLevel(level: number): Promise<SwitchLevelResponse> {
+  return api<SwitchLevelResponse>("/admin/level", {
+    method: "POST",
+    body: JSON.stringify({ level }),
+  });
+}
+
+export function resetCases(): Promise<ResetCasesResponse> {
+  return api<ResetCasesResponse>("/admin/reset", {
+    method: "POST",
   });
 }
