@@ -1,6 +1,20 @@
-import { Badge, Card, Group, SimpleGrid, Stack, Table, Text, Title } from "@mantine/core";
-import accountFixture from "../api/fixtures/account.json";
-import graphFixture from "../api/fixtures/account_graph.json";
+import { useEffect, useState } from "react";
+import { useParams } from "react-router-dom";
+import {
+  Alert,
+  Badge,
+  Button,
+  Card,
+  Group,
+  Loader,
+  SimpleGrid,
+  Stack,
+  Table,
+  Text,
+  Title,
+} from "@mantine/core";
+import { IconAlertCircle } from "@tabler/icons-react";
+import { ApiError, fetchAccount, fetchAccountGraph } from "../api/client";
 import type { AccountGraphResponse, AccountResponse, CaseStatus } from "../api/types";
 import { PaymentGraph } from "../components/PaymentGraph";
 import { ReasonList } from "../components/ReasonList";
@@ -12,9 +26,19 @@ const STATUS_COLOR: Record<CaseStatus, string> = {
   FALSE: "gray",
 };
 
-// Mock data only. #51 swaps these for GET /accounts/{id} and GET /accounts/{id}/graph.
-const MOCK_ACCOUNT = accountFixture as AccountResponse;
-const MOCK_GRAPH = graphFixture as AccountGraphResponse;
+const GRAPH_HOPS = 2;
+
+interface AccountState {
+  key: string | null;
+  account: AccountResponse | null;
+  graph: AccountGraphResponse | null;
+  error: string | null;
+}
+
+// The API returns score 0 when an account has never been scored.
+function isUnscored(account: AccountResponse): boolean {
+  return account.score === 0 && account.reasons.length === 0;
+}
 
 function Field({ label, value }: { label: string; value: string }) {
   return (
@@ -29,8 +53,13 @@ function Field({ label, value }: { label: string; value: string }) {
   );
 }
 
-export function AccountPage() {
-  const account = MOCK_ACCOUNT;
+function AccountBody({
+  account,
+  graph,
+}: {
+  account: AccountResponse;
+  graph: AccountGraphResponse;
+}) {
   return (
     <Stack gap="md">
       <Group justify="space-between">
@@ -46,17 +75,28 @@ export function AccountPage() {
           <Field label="Kind of person" value={account.persona} />
           <Field label="Opened" value={account.opened_at.slice(0, 10)} />
           <Field label="Balance" value={rupees(account.balance_paise)} />
-          <Field label="Risk score" value={account.score.toFixed(2)} />
+          <Field
+            label="Risk score"
+            value={isUnscored(account) ? "Not scored" : account.score.toFixed(2)}
+          />
         </SimpleGrid>
       </Card>
 
-      <ReasonList reasons={account.reasons} />
+      {account.reasons.length > 0 ? (
+        <ReasonList reasons={account.reasons} />
+      ) : (
+        <Card withBorder radius="md" p="md" data-testid="no-reasons">
+          <Text size="sm" c="dimmed">
+            No reasons to show for this account.
+          </Text>
+        </Card>
+      )}
 
       <Card withBorder radius="md" p="md">
         <Title order={4} mb="sm">
           Payment graph
         </Title>
-        <PaymentGraph data={MOCK_GRAPH} />
+        <PaymentGraph data={graph} />
       </Card>
 
       <Card withBorder radius="md" p="md">
@@ -73,6 +113,15 @@ export function AccountPage() {
             </Table.Tr>
           </Table.Thead>
           <Table.Tbody>
+            {account.recent_payments.length === 0 && (
+              <Table.Tr>
+                <Table.Td colSpan={4}>
+                  <Text size="sm" c="dimmed">
+                    No payments yet.
+                  </Text>
+                </Table.Td>
+              </Table.Tr>
+            )}
             {account.recent_payments.map((p) => (
               <Table.Tr key={p.txn_id} data-testid="payment-row">
                 <Table.Td>{p.ts.replace("T", " ").slice(0, 16)}</Table.Td>
@@ -86,4 +135,64 @@ export function AccountPage() {
       </Card>
     </Stack>
   );
+}
+
+export function AccountPage() {
+  const { id = "" } = useParams<{ id: string }>();
+  const [reloadKey, setReloadKey] = useState(0);
+  const [state, setState] = useState<AccountState>({
+    key: null,
+    account: null,
+    graph: null,
+    error: null,
+  });
+  const requestKey = `${id}:${reloadKey}`;
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let active = true;
+    Promise.all([
+      fetchAccount(id, controller.signal),
+      fetchAccountGraph(id, GRAPH_HOPS, controller.signal),
+    ])
+      .then(([account, graph]) => {
+        if (active) setState({ key: requestKey, account, graph, error: null });
+      })
+      .catch((err: unknown) => {
+        if (!active || (err instanceof DOMException && err.name === "AbortError")) return;
+        let error = "Unable to load this account from the API. Please try again.";
+        if (err instanceof ApiError) {
+          error = err.status === 404 ? `Account ${id} was not found.` : err.detail;
+        }
+        setState({ key: requestKey, account: null, graph: null, error });
+      });
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [id, requestKey]);
+
+  if (state.key !== requestKey) {
+    return (
+      <Group gap="sm" py="md">
+        <Loader size="sm" />
+        <Text c="dimmed" size="sm">
+          Loading account…
+        </Text>
+      </Group>
+    );
+  }
+  if (state.error || !state.account || !state.graph) {
+    return (
+      <Alert icon={<IconAlertCircle size={16} />} color="red" variant="light" role="alert">
+        <Group justify="space-between" align="center" wrap="nowrap">
+          <Text size="sm">{state.error}</Text>
+          <Button size="xs" variant="light" color="red" onClick={() => setReloadKey((k) => k + 1)}>
+            Retry
+          </Button>
+        </Group>
+      </Alert>
+    );
+  }
+  return <AccountBody account={state.account} graph={state.graph} />;
 }
