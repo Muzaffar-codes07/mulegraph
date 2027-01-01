@@ -1,4 +1,6 @@
 import type {
+  AccountGraphResponse,
+  AccountResponse,
   AlertsResponse,
   HealthResponse,
   LoginRequest,
@@ -130,4 +132,18 @@ export function fetchAlerts(params: AlertsParams, signal?: AbortSignal): Promise
     query.set("at", params.at);
   }
   return api<AlertsResponse>(`/alerts?${query.toString()}`, { signal });
+}
+
+export function fetchAccount(accountId: string, signal?: AbortSignal): Promise<AccountResponse> {
+  return api<AccountResponse>(`/accounts/${encodeURIComponent(accountId)}`, { signal });
+}
+
+export function fetchAccountGraph(
+  accountId: string,
+  hops = 2,
+  signal?: AbortSignal,
+): Promise<AccountGraphResponse> {
+  return api<AccountGraphResponse>(`/accounts/${encodeURIComponent(accountId)}/graph?hops=${hops}`, {
+    signal,
+  });
 }
