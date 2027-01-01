@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 import pandas as pd
+import pytest
 
 from mulegraph.days import DAY_1, day_of
 from mulegraph.eval.labels import MULE_ROLES
@@ -145,3 +146,29 @@ def test_dial_monotonic() -> None:
     assert metrics[2]["mule_age_max"] <= cfgs[2].mule_age_max_days
     assert metrics[4]["mule_age_days"] >= cfgs[4].mule_age_min_days
     assert metrics[5]["mule_age_days"] >= cfgs[5].mule_age_min_days
+
+
+@pytest.mark.parametrize("level", [4, 5])
+def test_level4_and_5_have_no_mule_giveaways(level: int) -> None:
+    out = World(SimConfig.for_level(level, seed=42, n_accounts=4_000, n_banks=8, days=45)).run()
+    roles = out.truth.accounts.set_index("account_id")["role"]
+    mules = set(roles.index[roles.isin(MULE_ROLES)])
+
+    # No mule account is older than the oldest ordinary account.
+    opened = out.accounts.set_index("account_id")["opened_at"]
+    is_mule = opened.index.isin(mules)
+    assert opened[is_mule].min() >= opened[~is_mule].min()
+
+    # At most 7 scam payments between the same two mules in any 7 days, over all 45 days.
+    pay = out.payments.merge(out.truth.payments, on="txn_id")
+    pay = pay[
+        pay["scam_case_id"].notna()
+        & pay["src_account"].isin(mules)
+        & pay["dst_account"].isin(mules)
+    ]
+    assert len(pay) > 0
+    week = np.timedelta64(7, "D")
+    for pair, ts in pay.sort_values("ts").groupby(["src_account", "dst_account"])["ts"]:
+        t = ts.to_numpy()
+        most = (np.searchsorted(t, t + week, side="left") - np.arange(len(t))).max()
+        assert most <= 7, (pair, most)

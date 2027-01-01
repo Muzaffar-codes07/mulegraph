@@ -9,6 +9,7 @@ import { AccountPage } from "./pages/Account";
 import { AlertsPage } from "./pages/Alerts";
 import { LoginPage } from "./pages/Login";
 import { PlaceholderPage } from "./pages/PlaceholderPage";
+import { ReplayPage } from "./pages/Replay";
 import { SettingsPage } from "./pages/Settings";
 import { TracePage } from "./pages/Trace";
 
@@ -65,16 +66,7 @@ export function App() {
               />
             }
           />
-          <Route
-            path="/replay"
-            element={
-              <PlaceholderPage
-                title="Replay"
-                description="Live playback of a simulated test day with queue updates and reveal."
-                ticket="#43"
-              />
-            }
-          />
+          <Route path="/replay" element={<ReplayPage />} />
           <Route
             path="/results"
             element={

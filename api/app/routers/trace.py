@@ -15,8 +15,8 @@ import jinja2
 import pandas as pd
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from pydantic import BaseModel
-from sqlalchemy import func, select
-from sqlalchemy.orm import Session, aliased
+from sqlalchemy import func, or_, select
+from sqlalchemy.orm import InstrumentedAttribute, Session
 
 from api.app.auth import get_current_user
 from api.app.db import get_db
@@ -25,10 +25,10 @@ from api.app.models import (
     ComplaintRow,
     DatasetRow,
     PaymentRow,
-    ScoreRow,
     UserRow,
 )
 from mulegraph.trace import Complaint, trace
+from mulegraph.trace.fifo import MAX_HOPS
 
 router = APIRouter(tags=["trace"])
 
@@ -119,129 +119,97 @@ def _get_cached_trace(level: int, trace_id: str) -> _CachedTrace | None:
         return item
 
 
+def _reachable(
+    db: Session, level: int, first: str, start: datetime, end: datetime
+) -> dict[str, datetime]:
+    """The accounts money paid to `first` at `start` can get to by `end`, and how early.
+
+    Follows payments in time order, and stops where trace() stops: at shops, at cash machines
+    and after MAX_HOPS. So every account trace() can find stolen money in is among them.
+    """
+    earliest = {first: start}
+    newest = [first]
+    for _ in range(MAX_HOPS):
+        rows = db.execute(
+            select(PaymentRow.src_account, PaymentRow.dst_account, PaymentRow.ts).where(
+                PaymentRow.level == level,
+                PaymentRow.src_account.in_(newest),
+                PaymentRow.ts >= start,
+                PaymentRow.ts <= end,
+                PaymentRow.channel != "P2M",
+            )
+        ).all()
+        found: dict[str, datetime] = {}
+        for src, dst, ts in rows:
+            if ts < earliest[src] or dst.startswith("CASH_"):
+                continue
+            if ts < min(found.get(dst, datetime.max), earliest.get(dst, datetime.max)):
+                found[dst] = ts
+        if not found:
+            break
+        earliest.update(found)
+        newest = list(found)
+    return earliest
+
+
+def _sums(
+    db: Session, level: int, side: InstrumentedAttribute[str], accounts: list[str], end: datetime
+) -> dict[str, int]:
+    """What each account received (side = dst_account) or sent (src_account) until `end`."""
+    rows = db.execute(
+        select(side, func.sum(PaymentRow.amount_paise))
+        .where(PaymentRow.level == level, side.in_(accounts), PaymentRow.ts <= end)
+        .group_by(side)
+    )
+    return {aid: int(total) for aid, total in rows.all()}
+
+
 def _load_trace_inputs(
-    db: Session,
-    level: int,
-    payment_ts: datetime,
-    reported_at: datetime,
-) -> tuple[pd.DataFrame, pd.Series, pd.Series, dict[str, tuple[str, str]]]:
-    dst_acc = aliased(AccountRow)
-    event_rows = db.execute(
-        select(
-            PaymentRow.txn_id,
-            PaymentRow.ts,
-            PaymentRow.src_account,
-            PaymentRow.dst_account,
-            PaymentRow.amount_paise,
-            PaymentRow.channel,
-            dst_acc.bank_id,
-        )
-        .outerjoin(
-            dst_acc,
-            (dst_acc.level == level) & (dst_acc.account_id == PaymentRow.dst_account),
-        )
-        .where(
-            PaymentRow.level == level,
-            PaymentRow.ts >= payment_ts,
-            PaymentRow.ts <= reported_at,
-        )
-        .order_by(PaymentRow.ts.asc(), PaymentRow.txn_id.asc())
-    ).all()
+    db: Session, level: int, payment: PaymentRow, reported_at: datetime
+) -> tuple[pd.DataFrame, pd.Series, dict[str, tuple[str, str]]]:
+    """The payments and balances trace() needs, and the bank and persona of each account.
 
-    if event_rows:
-        events_df = pd.DataFrame.from_records(
-            event_rows,
-            columns=[
-                "txn_id",
-                "ts",
-                "src_account",
-                "dst_account",
-                "amount_paise",
-                "channel",
-                "dst_bank",
-            ],
-        )
-        events_df["txn_id"] = events_df["txn_id"].astype("int64")
-        events_df["amount_paise"] = events_df["amount_paise"].astype("int64")
-        events_df["ts"] = pd.to_datetime(events_df["ts"])
-        missing_bank = events_df["dst_bank"].isna()
-        if missing_bank.any():
-            events_df.loc[missing_bank, "dst_bank"] = events_df.loc[
-                missing_bank, "dst_account"
-            ].map(_fallback_bank)
-    else:
-        events_df = pd.DataFrame(
-            columns=[
-                "txn_id",
-                "ts",
-                "src_account",
-                "dst_account",
-                "amount_paise",
-                "channel",
-                "dst_bank",
-            ]
-        )
+    Loads only the payments of accounts the stolen money can reach (#71).
+    """
+    reached = list(_reachable(db, level, payment.dst_account, payment.ts, reported_at))
+    columns = ["txn_id", "ts", "src_account", "dst_account", "amount_paise", "channel"]
+    events_df = pd.DataFrame.from_records(
+        db.execute(
+            select(*(getattr(PaymentRow, name) for name in columns)).where(
+                PaymentRow.level == level,
+                or_(PaymentRow.src_account.in_(reached), PaymentRow.dst_account.in_(reached)),
+                PaymentRow.ts >= payment.ts,
+                PaymentRow.ts <= reported_at,
+            )
+        ).all(),
+        columns=columns,
+    ).astype({"txn_id": "int64", "amount_paise": "int64"})
+    events_df["ts"] = pd.to_datetime(events_df["ts"])
 
+    touched = set(events_df["src_account"]).union(events_df["dst_account"])
     acc_rows = db.execute(
         select(
             AccountRow.account_id,
             AccountRow.bank_id,
             AccountRow.persona,
             AccountRow.initial_balance_paise,
-        ).where(AccountRow.level == level)
+        ).where(AccountRow.level == level, AccountRow.account_id.in_(touched))
     ).all()
-    meta_by_id: dict[str, tuple[str, str]] = {}
-    base_balances: dict[str, int] = {}
-    for aid, bank_id, persona, init_bal in acc_rows:
-        meta_by_id[aid] = (bank_id, persona)
-        base_balances[aid] = int(init_bal)
+    meta_by_id = {aid: (bank_id, persona) for aid, bank_id, persona, _ in acc_rows}
+    initial = {aid: int(balance) for aid, _, _, balance in acc_rows}
+    events_df["dst_bank"] = [
+        meta_by_id[aid][0] if aid in meta_by_id else _fallback_bank(aid)
+        for aid in events_df["dst_account"]
+    ]
 
-    inflows = dict(
-        db.execute(
-            select(PaymentRow.dst_account, func.sum(PaymentRow.amount_paise))
-            .where(PaymentRow.level == level, PaymentRow.ts <= reported_at)
-            .group_by(PaymentRow.dst_account)
-        ).all()
-    )
-    outflows = dict(
-        db.execute(
-            select(PaymentRow.src_account, func.sum(PaymentRow.amount_paise))
-            .where(PaymentRow.level == level, PaymentRow.ts <= reported_at)
-            .group_by(PaymentRow.src_account)
-        ).all()
-    )
-
-    touched = set(events_df["src_account"]).union(events_df["dst_account"])
-    balances = pd.Series(
-        {
-            aid: base_balances.get(aid, 0) + int(inflows.get(aid, 0)) - int(outflows.get(aid, 0))
-            for aid in touched
-        },
-        dtype="int64",
-    )
-
-    latest_cp = db.scalar(
-        select(func.max(ScoreRow.checkpoint_ts)).where(
-            ScoreRow.level == level,
-            ScoreRow.model == "mulegraph",
-            ScoreRow.checkpoint_ts <= reported_at,
-        )
-    )
-    if latest_cp is not None:
-        score_rows = db.execute(
-            select(ScoreRow.account_id, ScoreRow.score).where(
-                ScoreRow.level == level,
-                ScoreRow.model == "mulegraph",
-                ScoreRow.checkpoint_ts == latest_cp,
-            )
-        ).all()
-        scores_series = pd.Series(
-            {aid: float(val) for aid, val in score_rows},
-            dtype="float64",
-        )
-    else:
-        scores_series = pd.Series(dtype="float64")
-    return events_df, balances, scores_series, meta_by_id
+    # trace() wants a balance for everyone in the payments, but only uses those of the accounts
+    # the money reaches. The others get 0, because adding up their whole history takes long.
+    balances = pd.Series(0, index=sorted(touched), dtype="int64")
+    received = _sums(db, level, PaymentRow.dst_account, reached, reported_at)
+    sent = _sums(db, level, PaymentRow.src_account, reached, reported_at)
+    for aid in touched.intersection(reached):
+        balances[aid] = initial.get(aid, 0) + received.get(aid, 0) - sent.get(aid, 0)
+    return events_df, balances, meta_by_id
 
 
 @router.post("/trace", response_model=TraceResponse)
@@ -281,11 +249,8 @@ def run_trace(
             detail=f"Reported payment {complaint_row.txn_id} not found",
         )
 
-    events_df, balances, scores_series, meta_by_id = _load_trace_inputs(
-        db,
-        dataset.level,
-        payment_row.ts,
-        complaint_row.reported_at,
+    events_df, balances, meta_by_id = _load_trace_inputs(
+        db, dataset.level, payment_row, complaint_row.reported_at
     )
     complaint = Complaint(
         dst_account=payment_row.dst_account,
@@ -294,13 +259,7 @@ def run_trace(
         reported_at=pd.Timestamp(complaint_row.reported_at),
     )
     try:
-        result = trace(
-            complaint,
-            events_df,
-            balances,
-            scores=scores_series,
-            rule=body.rule,
-        )
+        result = trace(complaint, events_df, balances, rule=body.rule)
     except ValueError as err:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
