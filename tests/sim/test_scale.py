@@ -1,8 +1,9 @@
-"""Full-size level 3 scale and mule-prevalence tests (#114 / FR-SIM-01, FR-SIM-06)."""
+"""Full-size scale and mule-prevalence tests across all five levels (#114, #62)."""
 
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
 
 import pytest
 
@@ -16,17 +17,23 @@ N_ACCOUNTS = 20_000
 
 
 @pytest.fixture(scope="module")
-def level3_full_run() -> tuple[SimOutput, float]:
-    cfg = SimConfig.for_level(3, seed=42)
-    t0 = time.perf_counter()
-    out = World(cfg).run()
-    elapsed_s = time.perf_counter() - t0
-    return out, elapsed_s
+def full_run_cache() -> Callable[[int], tuple[SimOutput, float]]:
+    cache: dict[int, tuple[SimOutput, float]] = {}
+
+    def _get(level: int) -> tuple[SimOutput, float]:
+        if level not in cache:
+            cfg = SimConfig.for_level(level, seed=42)
+            t0 = time.perf_counter()
+            out = World(cfg).run()
+            cache[level] = (out, time.perf_counter() - t0)
+        return cache[level]
+
+    return _get
 
 
 @pytest.mark.slow
-def test_sim_scale(level3_full_run: tuple[SimOutput, float]) -> None:
-    out, elapsed_s = level3_full_run
+def test_sim_scale(full_run_cache: Callable[[int], tuple[SimOutput, float]]) -> None:
+    out, elapsed_s = full_run_cache(3)
     assert elapsed_s < 15 * 60
 
     cash_sinks = out.accounts[out.accounts["persona"] == "cash_sink"]
@@ -43,8 +50,11 @@ def test_sim_scale(level3_full_run: tuple[SimOutput, float]) -> None:
 
 
 @pytest.mark.slow
-def test_mule_prevalence(level3_full_run: tuple[SimOutput, float]) -> None:
-    out, _ = level3_full_run
+@pytest.mark.parametrize("level", [1, 2, 3, 4, 5])
+def test_mule_prevalence(
+    full_run_cache: Callable[[int], tuple[SimOutput, float]], level: int
+) -> None:
+    out, _ = full_run_cache(level)
     mules = out.truth.accounts[out.truth.accounts["role"].isin(MULE_ROLES)]
 
     mule_share = len(mules) / len(out.accounts)
