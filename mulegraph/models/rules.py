@@ -16,6 +16,8 @@ NEW_SENDERS_MIN = float("inf")
 # for 20 days yet, so the validation days favour a lower number.
 DORMANT_DAYS_MIN = 11
 BIG_IN_RUPEES = 10_000
+# At 12, R4 never fires on the validation days: it flags no account at all, mule or not (#46).
+# With R2 off too, the tuned baseline really uses only two rules, R1 and R3.
 FAN_OUT_MIN = 12
 ROUND_SHARE_MIN = 0.58
 
@@ -31,7 +33,10 @@ class RulesScorer:
     R3: dormant for 11 days or more, then at least 10,000 rupees received within 24 hours.
     R4: sent to at least 12 accounts, in round amounts (at least 58%). The features only have
         7-day versions (`fan_out_7d`, `round_share_7d`), so this uses the 7 days up to the
-        checkpoint.
+        checkpoint. At 12 it never fires on the validation days: it flags no account at all,
+        mule or not.
+
+    With the tuned settings only R1 and R3 do any work. R2 is off and R4 never fires.
     """
 
     name = "rules"
