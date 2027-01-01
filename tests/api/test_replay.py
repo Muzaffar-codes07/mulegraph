@@ -426,6 +426,79 @@ def test_replay_ws_caps_payments_at_30_per_second(replay_env) -> None:
         assert in_window <= 30
 
 
+def test_replay_ws_unknown_model_empty_scores_and_bad_controls(replay_env) -> None:
+    client, SessionFactory, token = replay_env
+    with SessionFactory() as db:
+        db.add(
+            DatasetRow(
+                level=3,
+                seed=42,
+                active=True,
+                n_accounts=2,
+                n_payments=1,
+                n_rings=0,
+                start_ts=str(DAY_1),
+                end_ts=str(DAY_1 + pd.Timedelta(days=45)),
+            )
+        )
+        db.add_all(
+            [
+                AccountRow(
+                    level=3,
+                    account_id="A000001",
+                    bank_id="A",
+                    persona="student",
+                    opened_at=_ts(1, 0),
+                    initial_balance_paise=500_000,
+                ),
+                AccountRow(
+                    level=3,
+                    account_id="A000002",
+                    bank_id="B",
+                    persona="salaried",
+                    opened_at=_ts(1, 0),
+                    initial_balance_paise=500_000,
+                ),
+                PaymentRow(
+                    level=3,
+                    txn_id=1,
+                    ts=_ts(34, 0, 10),
+                    src_account="A000001",
+                    dst_account="A000002",
+                    amount_paise=25_000,
+                    channel="P2P",
+                    src_bank="A",
+                    dst_bank="B",
+                ),
+            ]
+        )
+        db.commit()
+
+    with pytest.raises(WebSocketDisconnect):
+        with client.websocket_connect(f"/ws/replay?day=34&speed=1&model=unknown&token={token}"):
+            pass
+
+    queues: list[list[object]] = []
+    payments: list[int] = []
+    with client.websocket_connect(f"/ws/replay?day=34&speed=0.1&token={token}") as ws:
+        ws.send_json(["not-a-dict"])
+        ws.send_json({"type": "speed", "value": "bad"})
+        ws.send_json({"type": "speed", "value": 0})
+        ws.send_json({"type": "speed", "value": 0.05})
+        while True:
+            msg = ws.receive_json()
+            if msg["type"] == "payment":
+                payments.append(int(msg["txn_id"]))
+            elif msg["type"] == "queue":
+                queues.append(msg["items"])
+            elif msg["type"] == "end":
+                break
+
+    assert payments == [1]
+    assert len(queues) == 24
+    assert all(items == [] for items in queues)
+
+
 def test_replay_start_does_not_block_other_requests(replay_env, monkeypatch) -> None:
     client, _, token = replay_env
     loading, release, finished = threading.Event(), threading.Event(), []

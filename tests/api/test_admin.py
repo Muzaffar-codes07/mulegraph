@@ -10,7 +10,8 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import event, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
 from api.app.auth import create_access_token, seed_default_users
@@ -175,3 +176,37 @@ def test_admin_reset(admin_env) -> None:
     res_empty = client.post("/admin/reset", headers=admin_headers)
     assert res_empty.status_code == 200
     assert res_empty.json() == {"cases_deleted": 0}
+
+
+def test_admin_reset_rolls_back_on_audit_failure(admin_env) -> None:
+    _client, SessionFactory, _priya_headers, admin_headers = admin_env
+    no_raise_client = TestClient(app, raise_server_exceptions=False)
+
+    with SessionFactory() as db:
+        now = DAY_1.to_pydatetime()
+        db.add(
+            CaseRow(
+                level=3,
+                account_id="A001",
+                status="FROZEN",
+                assigned_to="priya",
+                notes=[],
+                created_at=now,
+                updated_at=now,
+            )
+        )
+        db.commit()
+
+    def _fail_audit(_mapper, _connection, _target) -> None:
+        raise IntegrityError("simulated audit failure", params=None, orig=Exception("boom"))
+
+    event.listen(AuditLogRow, "before_insert", _fail_audit)
+    try:
+        res = no_raise_client.post("/admin/reset", headers=admin_headers)
+        assert res.status_code == 500
+    finally:
+        event.remove(AuditLogRow, "before_insert", _fail_audit)
+
+    with SessionFactory() as db:
+        assert len(db.scalars(select(CaseRow)).all()) == 1
+        assert db.scalars(select(AuditLogRow)).all() == []
