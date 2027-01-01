@@ -5,7 +5,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from mulegraph.days import DAY_1, day_of
+from mulegraph.days import DAY_1, day_bounds, day_of
 from mulegraph.eval.labels import MULE_ROLES
 from mulegraph.sim import SimConfig, World
 
@@ -145,3 +145,27 @@ def test_dial_monotonic() -> None:
     assert metrics[2]["mule_age_max"] <= cfgs[2].mule_age_max_days
     assert metrics[4]["mule_age_days"] >= cfgs[4].mule_age_min_days
     assert metrics[5]["mule_age_days"] >= cfgs[5].mule_age_min_days
+
+
+def test_level4_and_5_mule_pair_repeats_stay_under_limit() -> None:
+    d24_start, _ = day_bounds(24, 45)
+    _, d30_end = day_bounds(30, 45)
+    for level in (4, 5):
+        for seed in (42, 43, 44):
+            cfg = SimConfig.for_level(level, seed=seed, n_accounts=4_000, n_banks=8, days=45)
+            out = World(cfg).run()
+            mules = set(
+                out.truth.accounts.loc[out.truth.accounts["role"].isin(MULE_ROLES), "account_id"]
+            )
+            win = out.payments[
+                (out.payments["ts"] > d24_start)
+                & (out.payments["ts"] <= d30_end)
+                & out.payments["src_account"].isin(mules)
+                & out.payments["dst_account"].isin(mules)
+            ]
+            pair_counts = win.groupby(["src_account", "dst_account"]).size()
+            assert len(pair_counts) > 0, (level, seed)
+            share_ge10 = float((pair_counts >= 10).mean())
+            assert share_ge10 < 0.05, (
+                f"L{level} seed={seed} share_ge10={share_ge10:.1%}, max={int(pair_counts.max())}"
+            )
