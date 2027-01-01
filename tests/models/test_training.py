@@ -22,6 +22,7 @@ from mulegraph.score.hourly import write_scores
 from mulegraph.truth import ACCOUNTS_TRUTH
 
 QUICK = replace(load_settings(), max_epochs=3)
+CASH_MACHINES = ["CASH_A", "CASH_B"]
 
 
 @pytest.fixture(scope="module")
@@ -62,7 +63,8 @@ def test_labels_are_true_and_say_nothing_about_other_rings(data, truth, part, se
     assert set(started["part"]) == seen
     assert set(cp.labels.index[cp.labels == 1]) == set(started.index[started["part"] == part])
     no_label = cp.features.index.difference(cp.labels.index)
-    assert (truth["role"][no_label] == "mule_l1").all()
+    assert set(CASH_MACHINES) <= set(no_label)
+    assert (truth["role"][no_label.difference(CASH_MACHINES)] == "mule_l1").all()
 
 
 def test_a_checkpoint_sees_every_account_but_no_labels(data, dataset):
@@ -145,6 +147,16 @@ def test_accounts_of_later_rings_do_take_places(data, truth):
     places = int((truth["part"] == "test").sum())
     assert data.evaluate(scorer, "validation", budget=places // 2)["caught_24h"] == 0
     assert data.evaluate(scorer, "validation", budget=2 * places)["caught_24h"] == 1
+
+
+@pytest.mark.parametrize(("part", "budget"), [("validation", 2), ("test", 4)])
+def test_cash_machines_do_not_count_and_take_no_places(data, truth, part, budget):
+    """They score higher than the mules, and there are just enough places for the mules (#176)."""
+    scorer = Ranked(truth, part, above=set())
+    scorer.above[CASH_MACHINES] = 2
+    found = data.evaluate(scorer, part, budget)
+    assert found["pr_auc"] == 1
+    assert found["caught_24h"] == 1
 
 
 class Named(RulesScorer):
