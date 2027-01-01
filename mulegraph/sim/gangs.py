@@ -330,17 +330,11 @@ class GangPlanner:
             else:
                 n_cases = 2 if ring.start_day >= self._days - 5 else 3
                 if self._level >= 4:
-                    avail_days = max(0, self._days - ring.start_day)
-                    step = max(7, avail_days // max(1, n_cases)) if avail_days >= 7 else 0
-                    c_days = sorted(
-                        {
-                            min(
-                                self._days,
-                                ring.start_day + step * i + int(self._rng.integers(0, 3)),
-                            )
-                            for i in range(n_cases)
-                        }
-                    )
+                    starts = [
+                        ring.start_day + 7 * i + int(self._rng.integers(0, 3))
+                        for i in range(n_cases)
+                    ]
+                    c_days = sorted({d for d in starts if d <= self._days})
                 else:
                     c_days = sorted(
                         {
@@ -357,9 +351,8 @@ class GangPlanner:
                 case_num += 1
                 mode = "hold_some" if c_idx == len(c_days) - 1 else "full"
                 if self._level >= 4:
-                    # Cap each campaign's volume relative to split_cap so L4/L5 rings forward
-                    # money smoothly in <= MAX_MULE_PAIR_TXNS_7D hops per week without repeating
-                    # the same mule-to-mule pair 10+ times.
+                    # Use smaller fixed theft ranges on L4/L5 so rings forward money smoothly
+                    # within MAX_MULE_PAIR_TXNS_7D transfers per week without repeating pairs.
                     if ring.scam_type == "digital_arrest":
                         n_pay = 1
                         lo = 4_000_000 if self._level == 4 else 2_200_000
@@ -605,6 +598,8 @@ class GangPlanner:
                     else:
                         steps = [others[0]]
                     for next_l2 in steps:
+                        if next_l2 == cur_holder:
+                            next_l2 = others[0]
                         next_ts = t_holder + self._hop_delay_us(fast=True)
                         if (
                             self._pair_count_7d(cur_holder, next_l2, next_ts)
