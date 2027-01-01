@@ -6,6 +6,7 @@ from pathlib import Path
 import mlflow
 import pandas as pd
 import pytest
+import yaml
 
 from mulegraph.days import DAY_1
 from mulegraph.eval import e1
@@ -14,6 +15,7 @@ from mulegraph.eval.split import split_rings
 from mulegraph.features import account_features
 from mulegraph.io import MODELS, write_table
 from mulegraph.models import __main__ as command
+from mulegraph.models.boosting import CONFIG
 from mulegraph.models.graphsage import load_settings
 from mulegraph.models.hybrid import MuleGraphScorer
 from mulegraph.models.per_account import PerAccountScorer
@@ -22,6 +24,7 @@ from mulegraph.score.hourly import write_scores
 from mulegraph.truth import ACCOUNTS_TRUTH
 
 QUICK = replace(load_settings(), max_epochs=3)
+CASH_MACHINES = ["CASH_A", "CASH_B"]
 
 
 @pytest.fixture(scope="module")
@@ -62,7 +65,8 @@ def test_labels_are_true_and_say_nothing_about_other_rings(data, truth, part, se
     assert set(started["part"]) == seen
     assert set(cp.labels.index[cp.labels == 1]) == set(started.index[started["part"] == part])
     no_label = cp.features.index.difference(cp.labels.index)
-    assert (truth["role"][no_label] == "mule_l1").all()
+    assert set(CASH_MACHINES) <= set(no_label)
+    assert (truth["role"][no_label.difference(CASH_MACHINES)] == "mule_l1").all()
 
 
 def test_a_checkpoint_sees_every_account_but_no_labels(data, dataset):
@@ -147,6 +151,16 @@ def test_accounts_of_later_rings_do_take_places(data, truth):
     assert data.evaluate(scorer, "validation", budget=2 * places)["caught_24h"] == 1
 
 
+@pytest.mark.parametrize(("part", "budget"), [("validation", 2), ("test", 4)])
+def test_cash_machines_do_not_count_and_take_no_places(data, truth, part, budget):
+    """They score higher than the mules, and there are just enough places for the mules (#176)."""
+    scorer = Ranked(truth, part, above=set())
+    scorer.above[CASH_MACHINES] = 2
+    found = data.evaluate(scorer, part, budget)
+    assert found["pr_auc"] == 1
+    assert found["caught_24h"] == 1
+
+
 class Named(RulesScorer):
     def __init__(self, name: str):
         self.name = name
@@ -202,7 +216,13 @@ def test_a_run_is_logged_and_repeats(dataset, quick_command, tmp_path):
     assert first.data.metrics == second.data.metrics
     assert {"validation_pr_auc", "validation_caught_24h"} <= set(first.data.metrics)
     assert not [name for name in first.data.metrics if name.startswith("test_")]
-    expected = {"level": "3", "seed": "42", "xgboost.max_depth": "6", "data_commit": "abc1234"}
+    configured = yaml.safe_load(CONFIG.read_text(encoding="utf-8"))["xgboost"]
+    expected = {
+        "level": "3",
+        "seed": "42",
+        "xgboost.max_depth": str(configured["max_depth"]),
+        "data_commit": "abc1234",
+    }
     assert expected.items() <= first.data.params.items()
     assert first.data.tags["git_commit"]
     files = mlflow.artifacts.download_artifacts(run_id=first.info.run_id, dst_path=str(tmp_path))

@@ -4,18 +4,19 @@ import sys
 import numpy as np
 import pandas as pd
 import pytest
+import yaml
 
-from mulegraph.models.boosting import fit_xgboost
+from mulegraph.models.boosting import CONFIG, fit_xgboost
 
 X = pd.DataFrame({"in_amt_24h": np.arange(40.0), "dwell_median_min": [np.nan, 5.0] * 20})
 Y = pd.Series([0] * 30 + [1] * 10)
 
 
 def test_it_uses_the_settings_from_the_plan():
+    configured = yaml.safe_load(CONFIG.read_text(encoding="utf-8"))["xgboost"]
     model = fit_xgboost(X, Y, X, Y)
     found = model.get_params()
-    wanted = {"max_depth": 6, "n_estimators": 400, "learning_rate": 0.05, "eval_metric": "aucpr"}
-    assert {name: found[name] for name in wanted} == wanted
+    assert {name: found[name] for name in configured} == configured
     assert found["scale_pos_weight"] == 3  # 30 clean accounts for 10 mules
 
 

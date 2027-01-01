@@ -22,6 +22,7 @@ from mulegraph.score.reasons import QueueReasons
 def write_scores(folder: Path, scorers: Sequence[BaseScorer], run_id: str) -> Path:
     """Write scores.parquet and explanations.parquet into a dataset folder.
 
+    The models see the cash machines (CASH_*), but the files leave them out.
     The scores file also stores run_id. If something fails, both old files stay.
     """
     if not scorers:
@@ -70,6 +71,8 @@ def _rows(scorer: BaseScorer, cp: Checkpoint) -> pd.DataFrame:
     score = scorer.score(cp)
     if not score.index.equals(cp.features.index) or not score.between(0, 1).all():
         raise ValueError(f"{scorer.name} must give every account a score from 0 to 1 at {cp.ts}")
+    # Nobody can freeze a cash machine, so it must not take a place in the alert queue (#176).
+    score = score[~score.index.str.startswith("CASH_")]
     return pd.DataFrame(
         {
             "model": scorer.name,

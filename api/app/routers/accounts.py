@@ -6,6 +6,7 @@ from collections import defaultdict
 from datetime import datetime
 from typing import Annotated
 
+import pandas as pd
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
@@ -29,6 +30,7 @@ from api.app.schemas import (
     ReasonItem,
     RecentPaymentItem,
 )
+from mulegraph.explain.templates import render
 from mulegraph.io import MODELS
 
 router = APIRouter(prefix="/accounts", tags=["accounts"])
@@ -175,13 +177,23 @@ def get_account(
     exp_row = db.scalar(exp_stmt)
 
     reasons: list[ReasonItem] = []
-    if exp_row is not None:
-        for factor in exp_row.factors or []:
+    if exp_row is not None and exp_row.factors:
+        factors = exp_row.factors
+        features = pd.Series(
+            {
+                str(f["feature"]): f.get("value")
+                for f in factors
+                if isinstance(f, dict) and f.get("feature")
+            },
+            dtype=float,
+        )
+        sentences = render(factors, features)
+        for factor, sentence in zip(factors, sentences, strict=True):
             raw_val = factor.get("value")
             raw_shap = factor.get("shap")
             reasons.append(
                 ReasonItem(
-                    text=str(factor.get("text") or exp_row.text or ""),
+                    text=sentence,
                     feature=str(factor.get("feature", "")),
                     value=0.0 if raw_val is None or raw_val != raw_val else float(raw_val),
                     shap=0.0 if raw_shap is None or raw_shap != raw_shap else float(raw_shap),

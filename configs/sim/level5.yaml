@@ -17,4 +17,4 @@ hops_max: 4
 split_min_paise: 100000
 split_cap_paise: 500000
 mule_age_min_days: 365
-mule_age_max_days: 1460
+mule_age_max_days: 730

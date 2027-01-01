@@ -36,13 +36,14 @@ export function LoginPage() {
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
     setError(null);
-    if (!username.trim() || !password) {
+    const trimmedUsername = username.trim();
+    if (!trimmedUsername || !password) {
       setError("Enter both username and password.");
       return;
     }
     setSubmitting(true);
     try {
-      await login(username, password);
+      await login(trimmedUsername, password);
       navigate(from, { replace: true });
     } catch (err) {
       if (err instanceof ApiError) {

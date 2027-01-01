@@ -35,6 +35,7 @@ MULE_HANDOVER_KEEP_PAISE: dict[str, int] = {
 }
 
 TOY_RING_COUNT = 3
+MAX_MULE_PAIR_TXNS_7D = 7
 
 
 def _split_round_chunks(total: int, chunk: int) -> list[int]:
@@ -118,6 +119,7 @@ class PlannedHop:
     ring_idx: int = -1
     follow_mode: str = "full"
     scam_type: str = "digital_arrest"
+    case_idx: int = 0
 
 
 class GangPlanner:
@@ -144,6 +146,7 @@ class GangPlanner:
         self.mule_recruited_us: dict[int, int] = mule_recruited_us or {}
         self._pending: dict[tuple[int, int], list[PlannedHop]] = {}
         self._victim_of_case: dict[str, int] = {}
+        self._mule_pair_ts: dict[tuple[int, int], list[int]] = {}
         self._victim_pools = victim_pools
         self._all_victims = all_victims
         self._shop_candidates = shop_candidates
@@ -326,12 +329,19 @@ class GangPlanner:
                 c_days = [d for d in toy_days if d >= ring.start_day]
             else:
                 n_cases = 2 if ring.start_day >= self._days - 5 else 3
-                c_days = sorted(
-                    {
-                        min(self._days, ring.start_day + int(self._rng.integers(0, 4)) * i)
+                if self._level >= 4:
+                    starts = [
+                        ring.start_day + 7 * i + int(self._rng.integers(0, 3))
                         for i in range(n_cases)
-                    }
-                )
+                    ]
+                    c_days = sorted({d for d in starts if d <= self._days})
+                else:
+                    c_days = sorted(
+                        {
+                            min(self._days, ring.start_day + int(self._rng.integers(0, 4)) * i)
+                            for i in range(n_cases)
+                        }
+                    )
 
             receivers = (ring.mule_l1, *ring.mule_l2)
             if self._hops_max == 1 and len(c_days) < len(receivers):
@@ -340,7 +350,22 @@ class GangPlanner:
                 case_id = f"S{case_num:04d}"
                 case_num += 1
                 mode = "hold_some" if c_idx == len(c_days) - 1 else "full"
-                if ring.scam_type == "digital_arrest":
+                if self._level >= 4:
+                    # Use smaller fixed theft ranges on L4/L5 so rings forward money smoothly
+                    # within MAX_MULE_PAIR_TXNS_7D transfers per week without repeating pairs.
+                    if ring.scam_type == "digital_arrest":
+                        n_pay = 1
+                        lo = 4_000_000 if self._level == 4 else 2_200_000
+                        hi = 6_500_000 if self._level == 4 else 3_300_000
+                    elif ring.scam_type == "investment":
+                        n_pay = 2
+                        lo = 1_500_000 if self._level == 4 else 800_000
+                        hi = 3_000_000 if self._level == 4 else 1_600_000
+                    else:
+                        n_pay = 2
+                        lo = 300_000
+                        hi = 1_500_000 if self._level == 4 else 1_000_000
+                elif ring.scam_type == "digital_arrest":
                     n_pay, lo, hi = int(self._rng.integers(1, 4)), 5_000_000, 20_000_000
                 elif ring.scam_type == "investment":
                     n_pay, lo, hi = int(self._rng.integers(2, 5)), 1_000_000, 12_000_000
@@ -381,6 +406,7 @@ class GangPlanner:
                             r_idx,
                             mode,
                             ring.scam_type,
+                            c_idx,
                         )
                     )
 
@@ -454,6 +480,38 @@ class GangPlanner:
         )
         return int(round(mins * 60)) * 1_000_000
 
+    def _pair_count_7d(self, src: int, dst: int, ts_us: int) -> int:
+        window = 7 * DAY_US
+        return sum(1 for t in self._mule_pair_ts.get((src, dst), ()) if abs(ts_us - t) <= window)
+
+    def _record_pair(self, src: int, dst: int, ts_us: int) -> None:
+        self._mule_pair_ts.setdefault((src, dst), []).append(ts_us)
+
+    def _pick_l2(
+        self,
+        src: int,
+        candidates: tuple[int, ...] | list[int],
+        ts_us: int,
+        prefer_offset: int,
+    ) -> int | None:
+        n = len(candidates)
+        if n == 0:
+            return None
+        rotated = [
+            candidates[(prefer_offset + k) % n]
+            for k in range(n)
+            if candidates[(prefer_offset + k) % n] != src
+        ]
+        eligible = [
+            (self._pair_count_7d(src, dst, ts_us), pos, dst)
+            for pos, dst in enumerate(rotated)
+            if self._pair_count_7d(src, dst, ts_us) < MAX_MULE_PAIR_TXNS_7D
+        ]
+        if not eligible:
+            return None
+        eligible.sort(key=lambda item: (item[0], item[1]))
+        return eligible[0][2]
+
     def enqueue_followup(self, theft: PlannedHop, actual_amt: int) -> None:
         """Schedule bounded multi-hop layering: L1 -> L2(s) -> cashout -> CASH_* / shop P2M."""
         if actual_amt < 1_000:
@@ -501,6 +559,99 @@ class GangPlanner:
                     continue
                 cur_holder = theft.dst
                 t_holder = t_cur
+            elif self._level >= 4:
+                # Rotate the entry L2 per campaign (preserving exact hop depth within a case)
+                # and fall back to another ring L2 only if the weekly pair limit is reached.
+                m = len(ring.mule_l2)
+                entry_l2 = ring.mule_l2[theft.case_idx % m]
+                t_l2 = t_cur + self._hop_delay_us(fast=(self._days <= 14))
+                if self._pair_count_7d(ring.mule_l1, entry_l2, t_l2) < MAX_MULE_PAIR_TXNS_7D:
+                    l2 = entry_l2
+                else:
+                    l2 = self._pick_l2(ring.mule_l1, ring.mule_l2, t_l2, theft.case_idx + 1)
+                if l2 is None:
+                    continue
+                self._add_event(
+                    PlannedHop(t_l2, theft.case_id, ring.mule_l1, l2, part, "P2P", "forward")
+                )
+                self._record_pair(ring.mule_l1, l2, t_l2)
+                if (
+                    theft.follow_mode == "hold_some"
+                    and len(l1_splits) > 1
+                    and idx == len(l1_splits) - 1
+                ):
+                    continue
+
+                cur_holder = l2
+                t_holder = t_l2
+                if self._hops_min >= 3 and m >= 2:
+                    l2_pos = ring.mule_l2.index(l2)
+                    others = [ring.mule_l2[(l2_pos + off) % m] for off in range(1, m)]
+                    if self._hops_max >= 4 and m >= 3:
+                        steps = (
+                            [others[0], others[1]]
+                            if (idx <= 1 or float(self._rng.random()) < 0.65)
+                            else [others[0]]
+                        )
+                    elif len(others) >= 2:
+                        steps = [others[idx % 2]]
+                    else:
+                        steps = [others[0]]
+                    for next_l2 in steps:
+                        if next_l2 == cur_holder:
+                            next_l2 = others[0]
+                        next_ts = t_holder + self._hop_delay_us(fast=True)
+                        if (
+                            self._pair_count_7d(cur_holder, next_l2, next_ts)
+                            >= MAX_MULE_PAIR_TXNS_7D
+                        ):
+                            alt = self._pick_l2(
+                                cur_holder,
+                                [x for x in ring.mule_l2 if x != l2 and x != cur_holder],
+                                next_ts,
+                                idx,
+                            )
+                            if alt is None:
+                                break
+                            next_l2 = alt
+                        t_holder = next_ts
+                        self._add_event(
+                            PlannedHop(
+                                t_holder,
+                                theft.case_id,
+                                cur_holder,
+                                next_l2,
+                                part,
+                                "P2P",
+                                "forward",
+                            )
+                        )
+                        self._record_pair(cur_holder, next_l2, t_holder)
+                        cur_holder = next_l2
+                elif (
+                    self._hops_max >= 3
+                    and m >= 2
+                    and (idx == 0 or float(self._rng.random()) < 0.45)
+                ):
+                    next_ts = t_holder + self._hop_delay_us(fast=True)
+                    next_l2 = self._pick_l2(
+                        cur_holder, [x for x in ring.mule_l2 if x != cur_holder], next_ts, idx + 1
+                    )
+                    if next_l2 is not None:
+                        t_holder = next_ts
+                        self._add_event(
+                            PlannedHop(
+                                t_holder,
+                                theft.case_id,
+                                cur_holder,
+                                next_l2,
+                                part,
+                                "P2P",
+                                "forward",
+                            )
+                        )
+                        self._record_pair(cur_holder, next_l2, t_holder)
+                        cur_holder = next_l2
             else:
                 if self._hops_min >= 3:
                     # Distinct L2 chain with no 2-cycles; spread across L2[1]/L2[2] on 3-L2 rings.
@@ -582,6 +733,9 @@ class GangPlanner:
             )
             part_floor = self._split_min if part >= self._split_min else split_floor
             first_hop_delay = self._hops_max == 1
+            if to_cashout and self._level >= 4:
+                if self._pair_count_7d(cur_holder, ring.cashout, t_holder) >= MAX_MULE_PAIR_TXNS_7D:
+                    to_cashout = False
             if to_cashout:
                 out_chunks = (
                     _split_round_chunks(part, self._split_cap)
@@ -592,11 +746,25 @@ class GangPlanner:
                 )
                 for chunk in out_chunks:
                     t_co = t_holder + self._hop_delay_us(fast=not first_hop_delay)
+                    if (
+                        self._level >= 4
+                        and self._pair_count_7d(cur_holder, ring.cashout, t_co)
+                        >= MAX_MULE_PAIR_TXNS_7D
+                    ):
+                        shop = int(self._rng.choice(self._shop_candidates))
+                        self._add_event(
+                            PlannedHop(
+                                t_co, theft.case_id, cur_holder, shop, chunk, "P2M", "forward"
+                            )
+                        )
+                        continue
                     self._add_event(
                         PlannedHop(
                             t_co, theft.case_id, cur_holder, ring.cashout, chunk, "P2P", "forward"
                         )
                     )
+                    if self._level >= 4:
+                        self._record_pair(cur_holder, ring.cashout, t_co)
                     sink = self._pop.cash_sink_idx[str(self._pop.bank_ids[ring.cashout])]
                     t_atm = t_co + self._hop_delay_us(fast=True)
                     self._add_event(

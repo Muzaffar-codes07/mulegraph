@@ -1,4 +1,4 @@
-"""Money tracing: FIFO, proportional and score-guided."""
+"""Money tracing: FIFO and proportional."""
 
 from mulegraph.trace.fifo import Complaint, TraceResult, trace
 

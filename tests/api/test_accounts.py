@@ -595,3 +595,52 @@ def test_accounts_auth_and_validation(accounts_env) -> None:
     )
     assert client.get("/accounts/A000001/graph?hops=0", headers=headers).status_code == 400
     assert client.get("/accounts/A000001/graph?hops=5", headers=headers).status_code == 400
+
+
+def test_account_five_factors_return_five_distinct_sentences(accounts_env) -> None:
+    client, SessionFactory, headers = accounts_env
+
+    with SessionFactory() as db:
+        _seed_base_dataset(db, 1)
+        db.add(
+            AccountRow(
+                level=3,
+                account_id="A010482",
+                bank_id="C",
+                persona="student",
+                opened_at=_ts(1, 10),
+                initial_balance_paise=100_000,
+            )
+        )
+        db.add(
+            ExplanationRow(
+                level=3,
+                model="mulegraph",
+                checkpoint_ts=_ts(34, 21),
+                account_id="A010482",
+                factors=[
+                    {"feature": "pass_through_24h", "value": 0.89, "shap": 0.42},
+                    {"feature": "new_senders_24h", "value": 6.0, "shap": 0.31},
+                    {"feature": "network_pattern", "value": 0.0, "shap": 0.24},
+                    {"feature": "cross_bank_share_7d", "value": 0.67, "shap": 0.12},
+                    {"feature": "night_share_7d", "value": 0.0, "shap": -0.05},
+                ],
+                text="Sent 89% of incoming money out in the last 24 hours",
+            )
+        )
+        db.commit()
+
+    res = client.get("/accounts/A010482", headers=headers)
+    assert res.status_code == 200
+    reasons = res.json()["reasons"]
+    assert len(reasons) == 5
+    texts = [r["text"] for r in reasons]
+    assert all(texts)
+    assert len(set(texts)) == 5
+    assert texts == [
+        "Sent 89% of incoming money out in the last 24 hours",
+        "Received money from 6 new senders in the last 24 hours",
+        "Connected to accounts that behave like mules",
+        "67% of counterparties are at other banks",
+        "No payments between midnight and 5 am",
+    ]

@@ -1,6 +1,8 @@
 """A simulated dataset with its answers, cut into the parts for training and testing.
 
 Models get the answers from here, as Checkpoint.labels. They never read the ground truth.
+The cash machines (CASH_*) are in the features and the graph, but they have no label and no place
+in the alert queue: nobody can freeze one (#176).
 """
 
 from pathlib import Path
@@ -66,7 +68,7 @@ class LabelledData:
         hours = times(part, self.n_days)
         for ts in hours:
             cp = self.checkpoint(ts)
-            score = scorer.score(cp).rename("score")
+            score = _without_cash(scorer.score(cp).rename("score"))
             scores.append(score.rename_axis("account_id").reset_index().assign(checkpoint_ts=ts))
             labels.append(self._labels(part, cp).to_frame("label").join(score))
         answers = pd.concat(labels)
@@ -82,5 +84,9 @@ class LabelledData:
         }
 
     def _labels(self, part: str, cp: Checkpoint) -> pd.Series:
-        labels = labels_at(self._truth, cp.features.index, cp.ts)
+        labels = _without_cash(labels_at(self._truth, cp.features.index, cp.ts))
         return labels[~labels.index.isin(left_out(self._truth, part, self.n_days))]
+
+
+def _without_cash(values: pd.Series) -> pd.Series:
+    return values[~values.index.str.startswith("CASH_")]
