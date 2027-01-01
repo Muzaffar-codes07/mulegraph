@@ -112,8 +112,13 @@ test("refetches alerts when day or method changes", async () => {
 
   renderPage();
   await screen.findByText("No alerts for day 34");
+  expect(screen.getByText("Final queue for day 34 (4 July 2026)")).toBeTruthy();
 
   fireEvent.change(screen.getByLabelText("Day"), { target: { value: "35" } });
+  await screen.findByText("No alerts for day 35");
+  expect(screen.getByText("Final queue for day 35 (5 July 2026)")).toBeTruthy();
+  expect(String(fetchMock.mock.calls.at(-1)?.[0])).toContain("day=35&model=mulegraph");
+
   fireEvent.change(screen.getByLabelText("Method"), { target: { value: "rules" } });
 
   await waitFor(() => {

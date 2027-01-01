@@ -22,6 +22,17 @@ const METHODS: { value: ModelName; label: string }[] = [
   { value: "rules", label: "Rules" },
 ];
 
+// Day 1 is 1 June 2026 (simulated IST, no timezone shift).
+function formatSimDay(dayNumber: number): string {
+  const date = new Date(Date.UTC(2026, 5, dayNumber));
+  return date.toLocaleDateString("en-GB", {
+    timeZone: "UTC",
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+  });
+}
+
 interface AlertsState {
   key: string | null;
   data: AlertsResponse | null;
@@ -93,7 +104,7 @@ export function AlertsPage() {
         />
         {!loading && data && (
           <Text c="dimmed" size="xs" pb={8}>
-            As of {data.at}
+            Final queue for day {data.day} ({formatSimDay(data.day)})
           </Text>
         )}
       </Group>
