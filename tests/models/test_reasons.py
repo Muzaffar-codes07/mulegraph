@@ -8,6 +8,7 @@ import pytest
 
 from mulegraph import io
 from mulegraph.days import DAY_1
+from mulegraph.models import rules
 from mulegraph.models.base import Checkpoint
 from mulegraph.models.graphsage import load_settings
 from mulegraph.models.hybrid import MuleGraphScorer
@@ -123,7 +124,17 @@ def reasons_of(model, cp) -> list[list[tuple]]:
     ]
 
 
-def test_the_rules_baseline_lists_the_rules_that_fired():
+def test_the_rules_baseline_lists_the_rules_that_fired(monkeypatch):
+    for name, value in {
+        "PASS_THROUGH_MIN": 0.8,
+        "DWELL_MAX_MIN": 60,
+        "NEW_SENDERS_MIN": 5,
+        "DORMANT_DAYS_MIN": 20,
+        "BIG_IN_RUPEES": 50_000,
+        "FAN_OUT_MIN": 4,
+        "ROUND_SHARE_MIN": 0.5,
+    }.items():
+        monkeypatch.setattr(rules, name, value)
     big = np.log1p(60_000)
     cp = rules_checkpoint(
         pass_through_24h=[0.9, 0.9, 0, 0],

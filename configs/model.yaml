@@ -1,4 +1,4 @@
-# Settings of the MuleGraph model. All are first guesses from #104.
+# Settings of the MuleGraph model. Graph settings are first guesses from #104; xgboost is tuned in #46.
 # If you change one, log it in MLflow or in docs/report-notes/.
 
 graphsage:

@@ -23,11 +23,12 @@ TIE_WEIGHT = 1e-3
 class RulesScorer:
     """Score = (R1 + R2 + R3 + R4) / 4, with ties broken by how much came in over 24 hours.
 
-    R1: passes on at least 80% of what came in, and holds it 60 minutes or less.
-    R2: at least 5 new senders in 24 hours.
-    R3: dormant for 20 days or more, then at least 50,000 rupees received within 24 hours.
-    R4: sent to at least 4 accounts, in round amounts. The features only have 7-day versions
-        (`fan_out_7d`, `round_share_7d`), so this uses the 7 days up to the checkpoint.
+    R1: passes on at least 83% of what came in, and holds it 720 minutes or less.
+    R2: at least 9 new senders in 24 hours.
+    R3: dormant for 9 days or more, then at least 10,000 rupees received within 24 hours.
+    R4: sent to at least 8 accounts, in round amounts (at least 58%). The features only have
+        7-day versions (`fan_out_7d`, `round_share_7d`), so this uses the 7 days up to the
+        checkpoint.
     """
 
     name = "rules"

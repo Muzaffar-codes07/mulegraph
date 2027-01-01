@@ -6,6 +6,7 @@ from pathlib import Path
 import mlflow
 import pandas as pd
 import pytest
+import yaml
 
 from mulegraph.days import DAY_1
 from mulegraph.eval import e1
@@ -14,6 +15,7 @@ from mulegraph.eval.split import split_rings
 from mulegraph.features import account_features
 from mulegraph.io import MODELS, write_table
 from mulegraph.models import __main__ as command
+from mulegraph.models.boosting import CONFIG
 from mulegraph.models.graphsage import load_settings
 from mulegraph.models.hybrid import MuleGraphScorer
 from mulegraph.models.per_account import PerAccountScorer
@@ -202,7 +204,13 @@ def test_a_run_is_logged_and_repeats(dataset, quick_command, tmp_path):
     assert first.data.metrics == second.data.metrics
     assert {"validation_pr_auc", "validation_caught_24h"} <= set(first.data.metrics)
     assert not [name for name in first.data.metrics if name.startswith("test_")]
-    expected = {"level": "3", "seed": "42", "xgboost.max_depth": "6", "data_commit": "abc1234"}
+    configured = yaml.safe_load(CONFIG.read_text(encoding="utf-8"))["xgboost"]
+    expected = {
+        "level": "3",
+        "seed": "42",
+        "xgboost.max_depth": str(configured["max_depth"]),
+        "data_commit": "abc1234",
+    }
     assert expected.items() <= first.data.params.items()
     assert first.data.tags["git_commit"]
     files = mlflow.artifacts.download_artifacts(run_id=first.info.run_id, dst_path=str(tmp_path))
