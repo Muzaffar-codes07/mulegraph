@@ -4,6 +4,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { setAuthToken } from "../api/client";
+import { App } from "../App";
 import { AuthProvider } from "../auth/AuthContext";
 import { ReplayPage } from "./Replay";
 
@@ -186,15 +187,78 @@ test("allows admin to press Reveal after day ends and highlights real mules", as
   });
 
   expect(revealBtn.disabled).toBe(false);
+  fireEvent.change(screen.getByLabelText("Day"), { target: { value: "45" } });
   fireEvent.click(revealBtn);
 
   await waitFor(() => {
     expect(screen.getByText("Ground Truth Revealed")).toBeTruthy();
   });
-  expect(screen.getByText("Real mule")).toBeTruthy();
-  expect(screen.getByText("Not mule")).toBeTruthy();
+  expect(new URL(ws.url).searchParams.get("token")).toBe("admin-jwt");
+  const rows = screen.getAllByTestId("replay-queue-row");
+  expect(rows[0]!.textContent).toContain("Real mule");
+  expect(rows[1]!.textContent).toContain("Not mule");
+  expect(screen.getByText(/final queue for day 34 are real mules/i)).toBeTruthy();
   expect(fetchMock).toHaveBeenLastCalledWith(
     expect.stringContaining("/replay/34/reveal"),
     expect.any(Object),
   );
+});
+
+test("applies speed changed while connecting and checks auth on connection error", async () => {
+  vi.stubEnv("VITE_USE_MOCKS", "false");
+  const fetchMock = vi
+    .fn()
+    .mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        access_token: "expired-jwt",
+        role: "investigator",
+        name: "Priya Nair",
+      }),
+    })
+    .mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ status: "ok", level: 3 }),
+    })
+    .mockResolvedValueOnce({
+      ok: false,
+      status: 401,
+      json: async () => ({ detail: "Token expired" }),
+    });
+  vi.stubGlobal("fetch", fetchMock);
+
+  render(
+    <MantineProvider>
+      <MemoryRouter initialEntries={["/replay"]}>
+        <App />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+
+  fireEvent.change(screen.getByLabelText(/Username/), { target: { value: "priya" } });
+  fireEvent.change(screen.getByLabelText(/Password/), { target: { value: "pass" } });
+  fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+  await screen.findByRole("heading", { name: "Replay" });
+
+  fireEvent.click(screen.getByRole("button", { name: "Start" }));
+  fireEvent.change(screen.getByLabelText("Speed"), { target: { value: "0.25" } });
+  const ws = MockWebSocket.instances[0]!;
+  act(() => {
+    ws.emitOpen();
+  });
+  expect(ws.sent).toContain(JSON.stringify({ type: "speed", value: 0.25 }));
+
+  fireEvent.click(screen.getByRole("button", { name: "Restart" }));
+  const ws2 = MockWebSocket.instances[1]!;
+  act(() => {
+    ws2.onerror?.(new Event("error"));
+  });
+
+  await waitFor(() => {
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      expect.stringContaining("/auth/me"),
+      expect.any(Object),
+    );
+  });
+  expect(await screen.findByRole("button", { name: "Sign in" })).toBeTruthy();
 });

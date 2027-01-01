@@ -103,6 +103,7 @@ export function ReplayPage() {
   const isAdmin = user?.role === "admin";
 
   const [day, setDay] = useState("34");
+  const [replayDay, setReplayDay] = useState("34");
   const [speed, setSpeed] = useState("5");
   const [status, setStatus] = useState<ReplayStatus>("idle");
   const [clockAt, setClockAt] = useState<string | null>(null);
@@ -116,6 +117,7 @@ export function ReplayPage() {
 
   const wsRef = useRef<WebSocket | null>(null);
   const statusRef = useRef<ReplayStatus>("idle");
+  const speedRef = useRef("5");
 
   const updateStatus = (next: ReplayStatus) => {
     statusRef.current = next;
@@ -144,6 +146,9 @@ export function ReplayPage() {
     }
 
     closeActiveSocket();
+    const startDay = day;
+    const initialSpeed = speedRef.current;
+    setReplayDay(startDay);
     setError(null);
     setClockAt(null);
     setQueueAt(null);
@@ -153,12 +158,16 @@ export function ReplayPage() {
     setRevealedMules(null);
     updateStatus("connecting");
 
-    const ws = new WebSocket(buildReplayWsUrl(day, speed, token));
+    const ws = new WebSocket(buildReplayWsUrl(startDay, initialSpeed, token));
     wsRef.current = ws;
 
     ws.onopen = () => {
-      if (wsRef.current === ws) {
-        updateStatus("streaming");
+      if (wsRef.current !== ws) {
+        return;
+      }
+      updateStatus("streaming");
+      if (speedRef.current !== initialSpeed) {
+        ws.send(JSON.stringify({ type: "speed", value: Number(speedRef.current) }));
       }
     };
 
@@ -202,9 +211,13 @@ export function ReplayPage() {
       if (wsRef.current !== ws) {
         return;
       }
+      const wasConnecting = statusRef.current === "connecting";
       setError("Replay connection failed.");
       updateStatus("idle");
       wsRef.current = null;
+      if (wasConnecting) {
+        void api("/auth/me").catch(() => {});
+      }
     };
 
     ws.onclose = () => {
@@ -234,6 +247,7 @@ export function ReplayPage() {
   };
 
   const handleSpeedChange = (nextSpeed: string) => {
+    speedRef.current = nextSpeed;
     setSpeed(nextSpeed);
     const ws = wsRef.current;
     if (ws && ws.readyState === WebSocket.OPEN) {
@@ -245,7 +259,7 @@ export function ReplayPage() {
     setRevealLoading(true);
     setError(null);
     try {
-      const res = await api<RevealResponse>(`/replay/${day}/reveal`);
+      const res = await api<RevealResponse>(`/replay/${replayDay}/reveal`);
       setRevealedMules(res.mules);
     } catch (err) {
       const message =
@@ -337,9 +351,9 @@ export function ReplayPage() {
 
       {muleSet && (
         <Alert color="grape" variant="light" title="Ground Truth Revealed">
-          Queue caught <strong>{caughtCount}</strong> of{" "}
-          <strong>{revealedMules?.length ?? 0}</strong> active mules recruited by the end of Day{" "}
-          {day}.
+          <strong>{caughtCount}</strong> of the <strong>{queueItems.length}</strong> accounts in
+          the final queue for day {replayDay} are real mules. Mules alerted on earlier days are not
+          in this queue.
         </Alert>
       )}
 
