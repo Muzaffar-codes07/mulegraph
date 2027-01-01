@@ -4,19 +4,28 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
 import accountFixture from "../api/fixtures/account.json";
 import graphFixture from "../api/fixtures/account_graph.json";
-import { ApiError, fetchAccount, fetchAccountGraph } from "../api/client";
+import { ApiError, api, fetchAccount, fetchAccountGraph } from "../api/client";
 import type { AccountGraphResponse, AccountResponse } from "../api/types";
 import { AccountPage } from "./Account";
 
 vi.mock("../api/client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../api/client")>();
-  return { ...actual, fetchAccount: vi.fn(), fetchAccountGraph: vi.fn() };
+  return { ...actual, api: vi.fn(), fetchAccount: vi.fn(), fetchAccountGraph: vi.fn() };
 });
+vi.mock("../auth/AuthContext", () => ({
+  useAuth: () => ({
+    user: { username: "u", name: "U", role: "investigator" },
+    isAuthenticated: true,
+    login: vi.fn(),
+    logout: vi.fn(),
+  }),
+}));
 
 const ACCOUNT = accountFixture as AccountResponse;
 const GRAPH = graphFixture as AccountGraphResponse;
 
 beforeEach(() => {
+  vi.mocked(api).mockReset().mockResolvedValue([]);
   vi.mocked(fetchAccount).mockReset().mockResolvedValue(ACCOUNT);
   vi.mocked(fetchAccountGraph).mockReset().mockResolvedValue(GRAPH);
 });
@@ -63,10 +72,11 @@ test("shows why it was flagged, with the negative reason apart", async () => {
   expect(within(screen.getByTestId("reasons-for")).getAllByText(/./).length).toBeGreaterThan(0);
 });
 
-test("has no freeze buttons yet", async () => {
+test("shows the case actions for the account", async () => {
   renderPage();
   await screen.findByTestId("account-profile");
-  expect(screen.queryByRole("button", { name: /freeze/i })).toBeNull();
+  expect(screen.getByRole("button", { name: "Freeze" })).toBeTruthy();
+  expect(vi.mocked(api).mock.calls[0]?.[0]).toBe("/cases/A010482/audit");
 });
 
 test("an account with no score and no reasons says so", async () => {

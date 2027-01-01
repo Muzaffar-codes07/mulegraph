@@ -16,6 +16,7 @@ import {
 import { IconAlertCircle } from "@tabler/icons-react";
 import { ApiError, fetchAccount, fetchAccountGraph } from "../api/client";
 import type { AccountGraphResponse, AccountResponse, CaseStatus } from "../api/types";
+import { CaseActions } from "../components/CaseActions";
 import { PaymentGraph } from "../components/PaymentGraph";
 import { ReasonList } from "../components/ReasonList";
 import { rupees } from "../utils/format";
@@ -60,12 +61,13 @@ function AccountBody({
   account: AccountResponse;
   graph: AccountGraphResponse;
 }) {
+  const [status, setStatus] = useState<CaseStatus>(account.status);
   return (
     <Stack gap="md">
       <Group justify="space-between">
         <Title order={3}>Account {account.account_id}</Title>
-        <Badge color={STATUS_COLOR[account.status]} variant="light">
-          {account.status}
+        <Badge color={STATUS_COLOR[status]} variant="light">
+          {status}
         </Badge>
       </Group>
 
@@ -81,6 +83,8 @@ function AccountBody({
           />
         </SimpleGrid>
       </Card>
+
+      <CaseActions accountId={account.account_id} status={status} onStatusChange={setStatus} />
 
       {account.reasons.length > 0 ? (
         <ReasonList reasons={account.reasons} />
