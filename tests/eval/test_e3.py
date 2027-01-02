@@ -1,4 +1,4 @@
-"""E3 on a small made-up dataset, with every number worked out by hand. Amounts are rupees."""
+"""E3 and E3b on a small made-up dataset, with every number worked out by hand, in rupees."""
 
 import json
 from pathlib import Path
@@ -8,7 +8,7 @@ import pytest
 
 from mulegraph import io
 from mulegraph.days import DAY_1
-from mulegraph.eval import e3
+from mulegraph.eval import e3, e3b
 from mulegraph.eval.__main__ import main
 from mulegraph.truth import PAYMENTS_TRUTH, TAINT_LEDGER
 
@@ -208,3 +208,82 @@ def test_a_folder_with_another_dataset_is_an_error(tmp_path, monkeypatch):
     make(tmp_path / "data/sim/level3_seed42", level=2)
     with pytest.raises(ValueError, match="holds level 2 seed 42"):
         e3.run()
+
+
+# E3b: nobody here has money of their own, so both rules find exactly the stolen money.
+LEAKING = [
+    (at(10, "10:00"), VICTIM, OTHER, 50_000, "S0001"),
+    (at(10, "10:30"), OTHER, NEXT, 30_000, "S0001"),
+    (at(10, "14:00"), NEXT, "CASH_A", 10_000, "S0001"),  # after 4 hours
+    (at(11, "09:00"), OTHER, "CASH_A", 15_000, "S0001"),  # after 23 hours
+    (at(12, "10:00"), NEXT, "CASH_A", 20_000, "S0001"),  # after 48 hours
+]
+
+
+@pytest.mark.parametrize("reported_at", [at(10, "11:00"), at(13, "09:00")])
+def test_the_longer_the_victim_waits_the_less_is_left(tmp_path, reported_at):
+    """When the victim really reported makes no difference."""
+    found = e3b.measure(make(tmp_path, LEAKING, [(1, reported_at)]))
+    for rule in ("fifo", "proportional"):
+        one = found[found["rule"] == rule]
+        assert one["delay_h"].tolist() == [1, 6, 24, 72]
+        assert one["recoverable_paise"].tolist() == [5_000_000, 4_000_000, 2_500_000, 500_000]
+        assert one["recoverable_share"].tolist() == pytest.approx([1, 0.8, 0.5, 0.1])
+        assert one["recoverable_right"].tolist() == pytest.approx([1, 1, 1, 1])
+
+
+def test_only_the_victims_money_counts_as_saved(tmp_path):
+    """CASE two days earlier: the freeze list has 41,000, and 40,000 of it is the victim's."""
+    payments = [(ts - pd.Timedelta(days=2), *rest) for ts, *rest in CASE]
+    found = e3b.measure(make(tmp_path, payments, [(1, at(10, "13:00"))]))
+    fifo = found[(found["rule"] == "fifo") & (found["delay_h"] == 6)].iloc[0]
+    assert fifo["recoverable_share"] == pytest.approx(41 / 50)
+    assert fifo["saved_share"] == pytest.approx(40 / 50)
+
+
+def test_nothing_is_saved_once_everything_is_gone(tmp_path):
+    payments = [
+        (at(10, "10:00"), VICTIM, OTHER, 5_000, "S0001"),
+        (at(10, "20:00"), OTHER, "CASH_A", 5_000, "S0001"),
+    ]
+    found = e3b.measure(make(tmp_path, payments, [(1, at(10, "12:00"))]))
+    fifo = found[found["rule"] == "fifo"]
+    assert fifo["saved_share"].tolist() == [1, 1, 0, 0]
+    assert fifo["recoverable_right"].isna().tolist() == [False, False, True, True]
+
+
+def test_every_delay_is_about_the_same_complaints(tmp_path):
+    """The second payment is less than 72 hours before the end, so it is left out everywhere."""
+    payments = [
+        (at(11, "23:59"), VICTIM, OTHER, 100, "S0001"),
+        (at(12, "00:00"), VICTIM, OTHER, 200, "S0002"),
+    ]
+    reports = [(1, at(12, "06:00")), (2, at(12, "07:00"))]
+    found = e3b.measure(make(tmp_path, payments, reports))
+    assert found["complaints"].tolist() == [1] * 8
+    assert found["stolen_paise"].tolist() == [10_000] * 8
+
+
+def test_no_complaint_early_enough_is_an_error(tmp_path):
+    with pytest.raises(ValueError, match="72 hours before the end of the test days"):
+        e3b.measure(make(tmp_path))
+
+
+def test_the_result_file_of_e3b(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(e3, "SEEDS", (42, 43))
+    make(tmp_path / "data/sim/level3_seed42", LEAKING, [(1, at(10, "12:00"))], seed=42)
+    make(tmp_path / "data/sim/level3_seed43", LEAKING[:3], [(1, at(10, "12:00"))], seed=43)
+    main(["E3b"])
+
+    body = json.loads((tmp_path / "results/e3b.json").read_text(encoding="utf-8"))
+    assert (body["exp"], body["level"], body["seeds"]) == ("e3b", 3, [42, 43])
+    rules = ("fifo", "proportional")
+    order = [(hours, rule) for hours in (1, 6, 24, 72) for rule in rules]
+    assert [(row["delay_h"], row["rule"]) for row in body["rows"]] == order
+    assert [(d["seed"], d["delay_h"], d["rule"]) for d in body["details"]] == [
+        (seed, *pair) for seed in (42, 43) for pair in order
+    ]
+    last = body["rows"][-1]  # 5,000 is left with seed 42, and 40,000 with seed 43
+    assert last["recoverable_paise"] == 2_250_000
+    assert last["recoverable_share"] == pytest.approx(0.45)
