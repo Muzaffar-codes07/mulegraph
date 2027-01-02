@@ -8,6 +8,7 @@ import type {
   ModelName,
   ResetCasesResponse,
   SwitchLevelResponse,
+  TraceResponse,
 } from "./types";
 
 const API_URL = import.meta.env.VITE_API_URL ?? "http://localhost:8000";
@@ -161,4 +162,64 @@ export function resetCases(): Promise<ResetCasesResponse> {
   return api<ResetCasesResponse>("/admin/reset", {
     method: "POST",
   });
+}
+
+export type TraceRule = "fifo" | "proportional";
+
+export function postTrace(
+  complaintId: string,
+  rule: TraceRule,
+  signal?: AbortSignal,
+): Promise<TraceResponse> {
+  return api<TraceResponse>("/trace", {
+    method: "POST",
+    body: JSON.stringify({ complaint_id: complaintId, rule }),
+    signal,
+  });
+}
+
+export async function freezeAccount(accountId: string): Promise<void> {
+  await api<unknown>(`/cases/${encodeURIComponent(accountId)}/action`, {
+    method: "POST",
+    body: JSON.stringify({ action: "freeze" }),
+  });
+}
+
+export type TraceExportFormat = "csv" | "pdf";
+
+/** Download a trace export with the login token and save it as a file. */
+export async function downloadTraceExport(
+  traceId: string,
+  format: TraceExportFormat,
+): Promise<void> {
+  const headers = new Headers();
+  if (authToken) {
+    headers.set("Authorization", `Bearer ${authToken}`);
+  }
+  const response = await fetch(
+    `${API_URL}/trace/${encodeURIComponent(traceId)}/export?format=${format}`,
+    { headers },
+  );
+  if (!response.ok) {
+    let rawDetail: unknown;
+    try {
+      rawDetail = ((await response.json()) as { detail?: unknown }).detail;
+    } catch {
+      // Ignore non-JSON error bodies.
+    }
+    handleErrorStatus(
+      response.status,
+      "/trace/export",
+      formatErrorDetail(rawDetail, response.status),
+    );
+  }
+  const blob = await response.blob();
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `trace-${traceId}.${format}`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
 }
