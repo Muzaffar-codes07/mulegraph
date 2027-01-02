@@ -9,9 +9,9 @@ from pathlib import Path
 
 import pandas as pd
 
-from mulegraph.eval import e1, e3, e5
+from mulegraph.eval import e1, e2, e3, e5
 
-EXPERIMENTS = {"E1": e1.run, "E3": e3.run, "E5": e5.run}
+EXPERIMENTS = {"E1": e1.run, "E2": e2.run, "E3": e3.run, "E5": e5.run}
 
 
 def main(argv: list[str] | None = None) -> None:

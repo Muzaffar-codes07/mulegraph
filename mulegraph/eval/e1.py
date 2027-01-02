@@ -24,17 +24,17 @@ MAIN_BUDGET = 10  # the one we report (decision on #63)
 NUMBERS = ["pr_auc", "caught_24h", "caught_end", "delay_median_h"]
 
 
-def run() -> dict:
-    """The content of results/e1.json.
+def run(level: int = LEVEL) -> dict:
+    """The content of results/e1.json. E2 uses it for the other levels too.
 
     rows: the average over the seeds for each method, at the main queue size.
     details: the same numbers for each seed and queue size.
     """
     found, runs = [], []
     for seed in SEEDS:
-        folder = Path(f"data/sim/level{LEVEL}_seed{seed}")
+        folder = Path(f"data/sim/level{level}_seed{seed}")
         meta = Meta.read(folder)
-        if (meta.level, meta.seed) != (LEVEL, seed):
+        if (meta.level, meta.seed) != (level, seed):
             raise ValueError(f"{folder} holds level {meta.level} seed {meta.seed}")
         found.append(measure(folder, BUDGETS).assign(seed=seed))
         runs.append(pq.read_schema(folder / SCORES.filename).metadata[b"run_id"].decode())
@@ -44,7 +44,7 @@ def run() -> dict:
     average = rows.mean(skipna=False).reset_index()
     return {
         "exp": "e1",
-        "level": LEVEL,
+        "level": level,
         "run_id": ", ".join(runs),
         "budget": MAIN_BUDGET,
         "seeds": list(SEEDS),
