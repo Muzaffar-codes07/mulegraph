@@ -1,6 +1,6 @@
 # Report draft: Muzaffar
 
-Draft for #88, following [outline-muzaffar.md](outline-muzaffar.md). Only chapter 1 is here so far. Chapters 7 and 8 wait for the final results. `[CHECK]` marks a figure that we have only from a news report and still have to confirm in the official document.
+Draft for #88, following [outline-muzaffar.md](outline-muzaffar.md). Chapter 1 and Muzaffar's part of chapter 2 are here so far. Chapter 5 comes next, and chapters 7 and 8 wait for the final results. `[CHECK]` marks a figure that we have only from a news report and still have to confirm in the official document.
 
 ## Chapter 1: Introduction
 
@@ -95,7 +95,92 @@ The first point limits what we can conclude. Good results in our simulator show 
 - **Chapter 7** gives the results of the experiments, including the mules we missed.
 - **Chapter 8** answers the research question and says what could come next.
 
-### Sources for chapter 1
+## Chapter 2: Literature survey (Muzaffar's part)
+
+Section numbers come when the three parts are put together. Saharsha covers UPI fraud, NPCI and RBI. Bhanu covers explanations and existing tools.
+
+### 2.x Graph neural networks
+
+A graph is a set of points joined by lines. In our case the points are bank accounts, and an arrow from one to another means that the first paid the second. A graph neural network learns to describe each point by using the points around it as well as the point itself.
+
+Hamilton, Ying and Leskovec published GraphSAGE in 2017 [5]. In one step, or *layer*, each point collects the numbers that describe its neighbours and combines them into one summary, for example by taking the average. It then joins this summary with its own numbers to get a new description. After one layer, a point knows about its direct neighbours. After two, it also knows about their neighbours. The authors used two layers in their experiments.
+
+What makes GraphSAGE useful for us is what it learns. Many earlier methods learned a separate set of numbers for each point in one fixed graph, so they had nothing ready for a point that appeared later. GraphSAGE learns *how to combine* the neighbours, and the same recipe works for a point it has never seen. Payments change every hour and new accounts keep opening, so we need exactly that.
+
+The paper tests GraphSAGE on scientific papers, Reddit posts and proteins, not on payments. Its good results there don't tell us that it works for finding mules. We also use it a little differently. The authors take a random sample of each point's neighbours to save time, but our weekly graphs are small enough to use all of them. We also keep the accounts that paid someone apart from the accounts that someone paid, because the direction of the money matters.
+
+### 2.x Graphs for finding laundered money
+
+Weber and others tried graph networks on real payments in 2019 [8]. Their data, called Elliptic, has 203,769 Bitcoin transactions. About 2% are known to be illegal, 21% are known to be legal, and the rest are unknown. They trained on the first 34 time steps and tested on the 15 that follow. This table has the scores that matter to us. F1 combines two things: how many of the alerts were right, and how many illegal transactions were found.
+
+| Method | F1 for illegal transactions |
+| --- | --- |
+| Graph network (GCN) | 0.628 |
+| Graph network that also keeps its original inputs (Skip-GCN) | 0.705 |
+| Random forest | 0.788 |
+| Random forest with the graph network's numbers added | 0.796 |
+
+*From Table 1 of [8]. Both random forests use all 166 features.*
+
+There are three lessons for us:
+
+1. **A graph network isn't automatically better.** A random forest, which is a large group of decision trees, beat both graph networks. Its features already included some facts about neighbouring transactions. So we compare our method with a strong model that has no graph network, and not only with simple rules.
+2. **Combining the two is possible, but the gain may be small.** The authors gave the graph network's numbers to the random forest as extra features, and say themselves that this helped only a little. MuleGraph combines the two in a similar way, with XGBoost in place of the random forest. We therefore had no reason to expect a large gain.
+3. **Criminals change.** When a large illegal market closed during the test period, every method got much worse. This is one reason why we test on later days than we train on, and why we also test against gangs that hide better.
+
+There is one important difference. They label transactions, and we label accounts.
+
+### 2.x The AMLworld dataset
+
+Real bank data is hard to get, because of the law, privacy and competition. Even when it is available, its labels are poor, because a lot of laundering is never found. Altman and others at IBM answered this with AMLworld [4], a simulated world of people, companies and banks, in which some of the actors launder money. Because the world is simulated, the true label of every payment is known. The authors plant eight patterns, such as money spreading from one account to many, or coming back to where it started.
+
+We use the smallest version with more laundering, called HI-Small. It covers about 515,000 accounts and 5 million payments over ten days, and about 1 payment in 981 is laundering.
+
+It differs from our own data in several ways:
+
+| | AMLworld HI-Small | Our simulator |
+| --- | --- | --- |
+| What it imitates | Payments between people and companies, in many currencies | UPI-style payments in rupees |
+| What is labelled | Payments | Accounts, and every stolen rupee |
+| Victims who report a scam | No | Yes |
+| Length | 10 days | 45 days |
+
+We use it because we didn't make it. If our method worked only on our own data, this is where it would show.
+
+The authors compared graph networks with decision trees that were given graph features computed beforehand. On HI-Small, the best graph network reached an F1 of 56.8%, and the best trees 63.2%. This is the same lesson as on the Bitcoin data. These numbers can't be compared with ours, because they score payments and we score accounts.
+
+They also asked a question close to the second half of ours: what happens when each bank works alone? For the 30 busiest banks in each dataset, they compared banks that used only their own data with banks that shared everything. Sharing was clearly better. On one of the harder datasets, the average F1 rose from 4.9% to 20.8%.
+
+### 2.x Following stolen money
+
+Suppose an account holds ₹1,000 of its own money and receives ₹1,000 of stolen money. It then pays out ₹1,000. Was that the stolen money? The notes look the same, so a rule has to decide.
+
+Anderson, Shumailov and Ahmed compare such rules for Bitcoin [9]:
+
+| Rule | What it says | In the example |
+| --- | --- | --- |
+| Poison | If any of it is stolen, all of it counts as stolen | All ₹1,000 is stolen |
+| Haircut | Every payment carries its share of the stolen money | ₹500 is stolen |
+| First in, first out (FIFO) | What came in first goes out first | Nothing is stolen, and the stolen ₹1,000 is still in the account |
+
+The authors prefer FIFO. They trace it to Clayton's case, an English court decision of 1816 about a failed bank, which matched withdrawals with the earliest deposits. They also found that it keeps the trace small. After one theft in 2012, haircut marked almost 5% of all Bitcoin addresses as touched by stolen money, while FIFO marked about 0.7%.
+
+We use FIFO as our main rule, and haircut as a second one under the name *proportional*. But a smaller trace isn't always a more correct one. With real Bitcoin, nobody can check which rule is right about a given payment. In our simulator we can, because it records where every stolen rupee went. Chapter 7 compares both rules with that record. We also don't claim that Indian courts follow the English rule, because we haven't studied that.
+
+### 2.x The gap
+
+*This is a first version for the three of us to finish together, after all parts are written.*
+
+These papers show that graphs can help to find laundered money, that good decision trees are hard to beat, and that banks see more together than alone. None of this is new in our project. What we didn't find in them is:
+
+- **The setting.** They study Bitcoin and general bank transfers. We look at fast, small, UPI-style payments, where a victim is cheated and may report it hours later.
+- **The daily work of an investigator.** They measure how well payments are classified. We also ask how many mules are found within 24 hours when only a few alerts can be checked each day.
+- **The cost of each bank working alone, measured the same way.** AMLworld's authors showed that sharing raises the F1 score. We count the mules that are missed, and the gangs that no single bank sees completely.
+- **From an alert to a freeze list.** They either find suspicious payments or trace stolen coins. We do both in one system, and check the trace against a known answer.
+
+We don't claim that nobody has ever done these things. We only read a small part of the research.
+
+## Sources
 
 Bhanu puts these into the report's reference list. Numbers may change there.
 
@@ -106,3 +191,5 @@ Bhanu puts these into the report's reference list. Numbers may change there.
 5. W. Hamilton, R. Ying and J. Leskovec, "Inductive Representation Learning on Large Graphs", NeurIPS 2017. [arXiv:1706.02216](https://arxiv.org/abs/1706.02216)
 6. T. Chen and C. Guestrin, "XGBoost: A Scalable Tree Boosting System", KDD 2016. [arXiv:1603.02754](https://arxiv.org/abs/1603.02754)
 7. S. Lundberg and S.-I. Lee, "A Unified Approach to Interpreting Model Predictions", NeurIPS 2017. [arXiv:1705.07874](https://arxiv.org/abs/1705.07874)
+8. M. Weber et al., "Anti-Money Laundering in Bitcoin: Experimenting with Graph Convolutional Networks for Financial Forensics", KDD Workshop on Anomaly Detection in Finance 2019. [arXiv:1908.02591](https://arxiv.org/abs/1908.02591)
+9. R. Anderson, I. Shumailov and M. Ahmed, "Making Bitcoin Legal", Security Protocols Workshop 2018. [PDF](https://www.cl.cam.ac.uk/~rja14/Papers/making-bitcoin-legal.pdf)
