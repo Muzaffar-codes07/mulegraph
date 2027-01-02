@@ -33,6 +33,19 @@ Apply database migrations with `docker compose run --rm api alembic upgrade head
 
 Run every check with `make test`. CI runs the same checks, plus type checking and linting for the web app.
 
+## Data we didn't make
+
+Experiment E5 also tests the methods on AMLworld HI-Small, a public dataset of made-up bank payments. It isn't in this repo. To get it (476 MB) and run E5:
+
+```
+python scripts/get_amlworld.py
+python -m mulegraph.eval E5
+```
+
+- **Source:** [IBM Transactions for Anti Money Laundering](https://www.kaggle.com/datasets/ealtman2019/ibm-transactions-for-anti-money-laundering-aml) on Kaggle
+- **Licence:** [CDLA-Sharing-1.0](https://cdla.dev/sharing-1-0/)
+- **Citation:** E. Altman, J. Blanuša, L. von Niederhäusern, B. Egressy, A. Anghel and K. Atasu. "Realistic Synthetic Financial Transactions for Anti-Money Laundering Models." NeurIPS 2023, Datasets and Benchmarks. [arXiv:2306.16424](https://arxiv.org/abs/2306.16424)
+
 ## Who owns what
 
 | Folder | What goes there | Owner |
