@@ -20,7 +20,7 @@ from mulegraph.truth import ACCOUNTS_TRUTH
 LEVEL = 3
 SEEDS = (42, 43, 44)  # we report the average of these three (decision on #153)
 BUDGETS = (5, 10, 20, 50)  # places in the alert queue each day
-MAIN_BUDGET = 50  # the one we report. #63 may still change it.
+MAIN_BUDGET = 10  # the one we report (decision on #63)
 NUMBERS = ["pr_auc", "caught_24h", "caught_end", "delay_median_h"]
 
 
