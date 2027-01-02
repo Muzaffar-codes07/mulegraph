@@ -202,3 +202,9 @@ def test_reveal_excludes_future_mules_and_non_mules(results_env) -> None:
     day40 = client.get("/replay/40/reveal", headers=admin_headers)
     assert day40.status_code == 200
     assert day40.json() == {"mules": ["A000001", "A000002", "A000003", "A000004", "A000005"]}
+
+
+def test_reveal_without_active_dataset_returns_404(results_env) -> None:
+    client, _SessionFactory, _priya_headers, admin_headers = results_env
+    res = client.get("/replay/34/reveal", headers=admin_headers)
+    assert res.status_code == 404

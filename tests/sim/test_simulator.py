@@ -111,3 +111,29 @@ def test_different_seeds_and_cli_write(tmp_path: Path) -> None:
     assert ds42.meta.seed == 42
     assert ds7.meta.seed == 7
     assert not ds42.payments.equals(ds7.payments)
+
+
+def test_sim_config_validation_and_paths() -> None:
+    with pytest.raises(FileNotFoundError):
+        SimConfig.for_level(6)
+
+    base = SimConfig.for_level(3, seed=42, toy=False)
+    assert base.default_out_dir() == Path("data/sim/level3_seed42")
+    toy_cfg = SimConfig.for_level(3, seed=42, toy=True)
+    assert toy_cfg.default_out_dir() == Path("data/sim/toy_seed42")
+
+    bad_overrides = [
+        {"level": 0},
+        {"n_banks": 9},
+        {"days": 0},
+        {"n_accounts": 4, "n_banks": 4},
+        {"camouflage": 1.5},
+        {"delay_median_min": 0.0},
+        {"hops_min": 4, "hops_max": 2},
+        {"split_min_paise": 600_000, "split_cap_paise": 500_000},
+        {"mule_age_min_days": 10, "mule_age_max_days": None},
+        {"mule_age_min_days": 30, "mule_age_max_days": 10},
+    ]
+    for overrides in bad_overrides:
+        with pytest.raises(ValueError):
+            SimConfig.from_yaml(Path("configs/sim/level3.yaml"), **overrides)
