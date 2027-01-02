@@ -1,25 +1,42 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
 import {
   Alert,
+  Button,
   Card,
   Group,
+  Loader,
   SegmentedControl,
   SimpleGrid,
   Stack,
   Text,
   Title,
 } from "@mantine/core";
-import traceFixture from "../api/fixtures/trace.json";
+import { IconAlertCircle } from "@tabler/icons-react";
+import {
+  ApiError,
+  downloadTraceExport,
+  freezeAccount,
+  postTrace,
+  type TraceExportFormat,
+  type TraceRule,
+} from "../api/client";
 import type { TraceResponse } from "../api/types";
 import { FreezeList } from "../components/FreezeList";
 import { TraceSankey } from "../components/TraceSankey";
 import { rupees } from "../utils/format";
 
-type Rule = "fifo" | "proportional";
+interface TraceState {
+  key: string | null;
+  trace: TraceResponse | null;
+  error: string | null;
+}
 
-// Mock data only. #67 swaps this for POST /trace with the chosen rule.
-const MOCK_TRACE = traceFixture as TraceResponse;
+interface FreezeSummary {
+  frozen: number;
+  already: number;
+  failed: number;
+}
 
 function Total({ label, paise, testId }: { label: string; paise: number; testId: string }) {
   return (
@@ -35,35 +52,118 @@ function Total({ label, paise, testId }: { label: string; paise: number; testId:
 }
 
 export function TracePage() {
-  const { complaintId } = useParams();
-  const [rule, setRule] = useState<Rule>("fifo");
-  const trace = MOCK_TRACE;
+  const { complaintId = "" } = useParams();
+  const [rule, setRule] = useState<TraceRule>("fifo");
+  const [reloadKey, setReloadKey] = useState(0);
+  const [state, setState] = useState<TraceState>({ key: null, trace: null, error: null });
+  const [freezing, setFreezing] = useState(false);
+  const [summary, setSummary] = useState<FreezeSummary | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
+  const requestKey = `${complaintId}:${rule}:${reloadKey}`;
+
+  useEffect(() => {
+    const controller = new AbortController();
+    postTrace(complaintId, rule, controller.signal)
+      .then((trace) => setState({ key: requestKey, trace, error: null }))
+      .catch((err: unknown) => {
+        if (controller.signal.aborted) return;
+        let error = "Unable to trace this complaint from the API. Please try again.";
+        if (err instanceof ApiError) {
+          error = err.status === 404 ? `Complaint ${complaintId} was not found.` : err.detail;
+        }
+        setState({ key: requestKey, trace: null, error });
+      });
+    return () => controller.abort();
+  }, [complaintId, rule, requestKey]);
+
+  const trace = state.key === requestKey ? state.trace : null;
+
+  async function freezeAll(rows: TraceResponse["freeze_list"]) {
+    setFreezing(true);
+    setSummary(null);
+    const result: FreezeSummary = { frozen: 0, already: 0, failed: 0 };
+    for (const row of rows) {
+      try {
+        await freezeAccount(row.account_id);
+        result.frozen += 1;
+      } catch (err: unknown) {
+        // The API answers 400 when the account is not NEW, for example already frozen.
+        if (err instanceof ApiError && err.status === 400) result.already += 1;
+        else result.failed += 1;
+      }
+    }
+    setSummary(result);
+    setFreezing(false);
+  }
+
+  async function exportTrace(traceId: string, format: TraceExportFormat) {
+    setExportError(null);
+    try {
+      await downloadTraceExport(traceId, format);
+    } catch (err: unknown) {
+      if (err instanceof ApiError && err.status === 501) {
+        setExportError(`${format.toUpperCase()} export is not available yet.`);
+      } else {
+        setExportError(
+          err instanceof ApiError ? err.detail : `Unable to download the ${format.toUpperCase()}.`,
+        );
+      }
+    }
+  }
+
+  const header = (
+    <Group justify="space-between" align="flex-end">
+      <div>
+        <Title order={3}>Trace {complaintId}</Title>
+        <Text c="dimmed" size="sm" mt={4}>
+          Where the victim's money went, and which accounts to freeze.
+        </Text>
+      </div>
+      <SegmentedControl
+        aria-label="Tracing rule"
+        value={rule}
+        onChange={(value) => setRule(value as TraceRule)}
+        data={[
+          { value: "fifo", label: "FIFO" },
+          { value: "proportional", label: "Proportional" },
+        ]}
+      />
+    </Group>
+  );
+
+  if (state.key !== requestKey) {
+    return (
+      <Stack gap="md">
+        {header}
+        <Group gap="sm" py="md">
+          <Loader size="sm" />
+          <Text c="dimmed" size="sm">
+            Tracing…
+          </Text>
+        </Group>
+      </Stack>
+    );
+  }
+  if (state.error || !trace) {
+    return (
+      <Stack gap="md">
+        {header}
+        <Alert icon={<IconAlertCircle size={16} />} color="red" variant="light" role="alert">
+          <Group justify="space-between" align="center" wrap="nowrap">
+            <Text size="sm">{state.error}</Text>
+            <Button size="xs" variant="light" color="red" onClick={() => setReloadKey((k) => k + 1)}>
+              Retry
+            </Button>
+          </Group>
+        </Alert>
+      </Stack>
+    );
+  }
+
   const recoverable = trace.freeze_list.reduce((sum, row) => sum + row.recoverable_paise, 0);
   return (
     <Stack gap="md">
-      <Group justify="space-between" align="flex-end">
-        <div>
-          <Title order={3}>Trace {complaintId}</Title>
-          <Text c="dimmed" size="sm" mt={4}>
-            Where the victim's money went, and which accounts to freeze.
-          </Text>
-        </div>
-        <SegmentedControl
-          aria-label="Tracing rule"
-          value={rule}
-          onChange={(value) => setRule(value as Rule)}
-          data={[
-            { value: "fifo", label: "FIFO" },
-            { value: "proportional", label: "Proportional" },
-          ]}
-        />
-      </Group>
-
-      {rule === "proportional" && (
-        <Alert color="yellow" variant="light" data-testid="rule-note">
-          Mock data has only the FIFO trace. The real rule is applied when this page uses the API.
-        </Alert>
-      )}
+      {header}
 
       <SimpleGrid cols={{ base: 1, sm: 3 }}>
         <Total label="Stolen" paise={trace.stolen_paise} testId="total-stolen" />
@@ -79,9 +179,49 @@ export function TracePage() {
       </Card>
 
       <Card withBorder radius="md" p="md">
-        <Title order={4} mb="sm">
-          Accounts to freeze
-        </Title>
+        <Group justify="space-between" mb="sm">
+          <Title order={4}>Accounts to freeze</Title>
+          <Group gap="xs">
+            <Button
+              size="xs"
+              variant="default"
+              onClick={() => void exportTrace(trace.trace_id, "csv")}
+            >
+              Download CSV
+            </Button>
+            <Button
+              size="xs"
+              variant="default"
+              onClick={() => void exportTrace(trace.trace_id, "pdf")}
+            >
+              Download PDF
+            </Button>
+            <Button
+              size="xs"
+              color="red"
+              loading={freezing}
+              disabled={trace.freeze_list.length === 0}
+              onClick={() => void freezeAll(trace.freeze_list)}
+            >
+              Freeze all
+            </Button>
+          </Group>
+        </Group>
+        {summary && (
+          <Alert
+            color={summary.failed > 0 ? "yellow" : "green"}
+            variant="light"
+            mb="sm"
+            data-testid="freeze-summary"
+          >
+            {`Froze ${summary.frozen}, already frozen or closed ${summary.already}, failed ${summary.failed}.`}
+          </Alert>
+        )}
+        {exportError && (
+          <Alert color="red" variant="light" mb="sm" role="alert" data-testid="export-error">
+            {exportError}
+          </Alert>
+        )}
         <FreezeList rows={trace.freeze_list} />
       </Card>
     </Stack>
