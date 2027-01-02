@@ -136,6 +136,45 @@ test("a PDF export that is not built yet (501) says so", async () => {
   expect(error.textContent).toBe("PDF export is not available yet.");
 });
 
+test("the Freeze all message and the export error clear when the rule changes", async () => {
+  vi.mocked(downloadTraceExport).mockRejectedValue(new ApiError(501, "Not implemented"));
+  renderPage();
+  await screen.findByTestId("total-stolen");
+  fireEvent.click(screen.getByRole("button", { name: "Freeze all" }));
+  await screen.findByTestId("freeze-summary");
+  fireEvent.click(screen.getByRole("button", { name: "Download PDF" }));
+  await screen.findByTestId("export-error");
+
+  fireEvent.click(screen.getByLabelText("Proportional"));
+  await waitFor(() =>
+    expect(vi.mocked(postTrace).mock.calls.at(-1)?.[1]).toBe("proportional"),
+  );
+  await screen.findByTestId("total-stolen");
+  expect(screen.queryByTestId("freeze-summary")).toBeNull();
+  expect(screen.queryByTestId("export-error")).toBeNull();
+});
+
+test("a Freeze all that finishes after the rule changed does not show on the new trace", async () => {
+  let finish: () => void = () => {};
+  vi.mocked(freezeAccount).mockImplementation(
+    () => new Promise<void>((resolve) => (finish = resolve)),
+  );
+  renderPage();
+  await screen.findByTestId("total-stolen");
+  fireEvent.click(screen.getByRole("button", { name: "Freeze all" }));
+
+  fireEvent.click(screen.getByLabelText("Proportional"));
+  await waitFor(() =>
+    expect(vi.mocked(postTrace).mock.calls.at(-1)?.[1]).toBe("proportional"),
+  );
+  await screen.findByTestId("total-stolen");
+  vi.mocked(freezeAccount).mockResolvedValue(undefined);
+  finish();
+
+  await waitFor(() => expect(vi.mocked(freezeAccount).mock.calls.length).toBeGreaterThan(1));
+  expect(screen.queryByTestId("freeze-summary")).toBeNull();
+});
+
 test("a link back to an earlier account is listed, not drawn", () => {
   const loop = { source: "A016738", target: "A010482", amount_paise: 100000 };
   const layout = layoutSankey(TRACE.nodes, [...TRACE.links, loop]);

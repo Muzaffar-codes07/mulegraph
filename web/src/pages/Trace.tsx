@@ -56,9 +56,10 @@ export function TracePage() {
   const [rule, setRule] = useState<TraceRule>("fifo");
   const [reloadKey, setReloadKey] = useState(0);
   const [state, setState] = useState<TraceState>({ key: null, trace: null, error: null });
-  const [freezing, setFreezing] = useState(false);
-  const [summary, setSummary] = useState<FreezeSummary | null>(null);
-  const [exportError, setExportError] = useState<string | null>(null);
+  // These are tied to the trace they belong to, so they never show above a different one.
+  const [freezingKey, setFreezingKey] = useState<string | null>(null);
+  const [summary, setSummary] = useState<{ key: string; value: FreezeSummary } | null>(null);
+  const [exportError, setExportError] = useState<{ key: string; message: string } | null>(null);
   const requestKey = `${complaintId}:${rule}:${reloadKey}`;
 
   useEffect(() => {
@@ -79,7 +80,8 @@ export function TracePage() {
   const trace = state.key === requestKey ? state.trace : null;
 
   async function freezeAll(rows: TraceResponse["freeze_list"]) {
-    setFreezing(true);
+    const key = requestKey;
+    setFreezingKey(key);
     setSummary(null);
     const result: FreezeSummary = { frozen: 0, already: 0, failed: 0 };
     for (const row of rows) {
@@ -92,21 +94,24 @@ export function TracePage() {
         else result.failed += 1;
       }
     }
-    setSummary(result);
-    setFreezing(false);
+    setSummary({ key, value: result });
+    setFreezingKey((current) => (current === key ? null : current));
   }
 
   async function exportTrace(traceId: string, format: TraceExportFormat) {
+    const key = requestKey;
     setExportError(null);
     try {
       await downloadTraceExport(traceId, format);
     } catch (err: unknown) {
       if (err instanceof ApiError && err.status === 501) {
-        setExportError(`${format.toUpperCase()} export is not available yet.`);
+        setExportError({ key, message: `${format.toUpperCase()} export is not available yet.` });
       } else {
-        setExportError(
-          err instanceof ApiError ? err.detail : `Unable to download the ${format.toUpperCase()}.`,
-        );
+        setExportError({
+          key,
+          message:
+            err instanceof ApiError ? err.detail : `Unable to download the ${format.toUpperCase()}.`,
+        });
       }
     }
   }
@@ -160,6 +165,8 @@ export function TracePage() {
     );
   }
 
+  const shownSummary = summary?.key === requestKey ? summary.value : null;
+  const shownExportError = exportError?.key === requestKey ? exportError.message : null;
   const recoverable = trace.freeze_list.reduce((sum, row) => sum + row.recoverable_paise, 0);
   return (
     <Stack gap="md">
@@ -199,7 +206,7 @@ export function TracePage() {
             <Button
               size="xs"
               color="red"
-              loading={freezing}
+              loading={freezingKey === requestKey}
               disabled={trace.freeze_list.length === 0}
               onClick={() => void freezeAll(trace.freeze_list)}
             >
@@ -207,19 +214,19 @@ export function TracePage() {
             </Button>
           </Group>
         </Group>
-        {summary && (
+        {shownSummary && (
           <Alert
-            color={summary.failed > 0 ? "yellow" : "green"}
+            color={shownSummary.failed > 0 ? "yellow" : "green"}
             variant="light"
             mb="sm"
             data-testid="freeze-summary"
           >
-            {`Froze ${summary.frozen}, already frozen or closed ${summary.already}, failed ${summary.failed}.`}
+            {`Froze ${shownSummary.frozen}, already frozen or closed ${shownSummary.already}, failed ${shownSummary.failed}.`}
           </Alert>
         )}
-        {exportError && (
+        {shownExportError && (
           <Alert color="red" variant="light" mb="sm" role="alert" data-testid="export-error">
-            {exportError}
+            {shownExportError}
           </Alert>
         )}
         <FreezeList rows={trace.freeze_list} />
