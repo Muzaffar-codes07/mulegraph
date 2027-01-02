@@ -73,6 +73,11 @@ def measure(folder: Path, part: str = "test") -> pd.DataFrame:
     data = read_dataset(folder)
     ledger = read_table(folder, TAINT_LEDGER)
     complaints = _complaints(data, read_table(folder, PAYMENTS_TRUTH), part)
+    return compare(data, ledger, complaints)
+
+
+def compare(data: Dataset, ledger: pd.DataFrame, complaints: pd.DataFrame) -> pd.DataFrame:
+    """The rows of measure(), for these complaints."""
     came_from_victim = ~ledger["txn_id"].isin(ledger.loc[ledger["amount_out_paise"] > 0, "txn_id"])
     n_payments = ledger[came_from_victim].groupby("scam_case_id").size()
 
@@ -96,16 +101,20 @@ def measure(folder: Path, part: str = "test") -> pd.DataFrame:
 
 def _complaints(data: Dataset, payments_truth: pd.DataFrame, part: str) -> pd.DataFrame:
     """The complaints reported on the days of this part, with their payment and scam case."""
-    n_days = (pd.Timestamp(data.meta.end_ts) - pd.Timestamp(data.meta.start_ts)).days
-    days = split_days(n_days)[part]
-    start, _ = day_bounds(days[0], n_days)
-    _, end = day_bounds(days[-1], n_days)
+    start, end = _bounds(data, part)
     reported = data.complaints["reported_at"]
     complaints = data.complaints[(reported >= start) & (reported < end)]
     if complaints.empty:
-        raise ValueError(f"no complaints in the {part} days ({days[0]}-{days[-1]})")
+        raise ValueError(f"no complaints in the {part} days")
     paid = data.payments[["txn_id", "ts", "dst_account"]]
     return complaints.merge(paid, on="txn_id").merge(payments_truth, on="txn_id")
+
+
+def _bounds(data: Dataset, part: str) -> tuple[pd.Timestamp, pd.Timestamp]:
+    """When the first day of this part starts, and when the last one ends."""
+    n_days = (pd.Timestamp(data.meta.end_ts) - pd.Timestamp(data.meta.start_ts)).days
+    days = split_days(n_days)[part]
+    return day_bounds(days[0], n_days)[0], day_bounds(days[-1], n_days)[1]
 
 
 def _answer(ledger: pd.DataFrame) -> tuple[pd.Series, int]:
