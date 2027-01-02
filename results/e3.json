@@ -1,0 +1,107 @@
+{
+  "exp": "e3",
+  "level": 3,
+  "seeds": [
+    42,
+    43,
+    44
+  ],
+  "rows": [
+    {
+      "rule": "fifo",
+      "complaints": 68.3333,
+      "stolen_paise": 383892333.3333,
+      "accuracy": 0.8976,
+      "accuracy_one_payment": 0.8935,
+      "recoverable_paise": 301036266.6667,
+      "recoverable_right": 0.8687,
+      "ms_median": 197.208,
+      "ms_max": 1071.2252
+    },
+    {
+      "rule": "proportional",
+      "complaints": 68.3333,
+      "stolen_paise": 383892333.3333,
+      "accuracy": 0.935,
+      "accuracy_one_payment": 0.927,
+      "recoverable_paise": 287409112.6667,
+      "recoverable_right": 0.9122,
+      "ms_median": 194.1262,
+      "ms_max": 1112.1803
+    }
+  ],
+  "details": [
+    {
+      "seed": 42,
+      "rule": "fifo",
+      "complaints": 68,
+      "stolen_paise": 381892300,
+      "accuracy": 0.9074,
+      "accuracy_one_payment": 0.8996,
+      "recoverable_paise": 318355000,
+      "recoverable_right": 0.8889,
+      "ms_median": 206.6823,
+      "ms_max": 730.6533
+    },
+    {
+      "seed": 42,
+      "rule": "proportional",
+      "complaints": 68,
+      "stolen_paise": 381892300,
+      "accuracy": 0.9467,
+      "accuracy_one_payment": 0.9385,
+      "recoverable_paise": 304203898,
+      "recoverable_right": 0.9331,
+      "ms_median": 205.592,
+      "ms_max": 750.2224
+    },
+    {
+      "seed": 43,
+      "rule": "fifo",
+      "complaints": 74,
+      "stolen_paise": 395454700,
+      "accuracy": 0.8849,
+      "accuracy_one_payment": 0.8881,
+      "recoverable_paise": 317801300,
+      "recoverable_right": 0.8568,
+      "ms_median": 167.3125,
+      "ms_max": 1071.2252
+    },
+    {
+      "seed": 43,
+      "rule": "proportional",
+      "complaints": 74,
+      "stolen_paise": 395454700,
+      "accuracy": 0.9306,
+      "accuracy_one_payment": 0.9258,
+      "recoverable_paise": 301273110,
+      "recoverable_right": 0.909,
+      "ms_median": 160.2998,
+      "ms_max": 1106.4255
+    },
+    {
+      "seed": 44,
+      "rule": "fifo",
+      "complaints": 63,
+      "stolen_paise": 374330000,
+      "accuracy": 0.9005,
+      "accuracy_one_payment": 0.8928,
+      "recoverable_paise": 266952500,
+      "recoverable_right": 0.8606,
+      "ms_median": 217.6292,
+      "ms_max": 1070.7487
+    },
+    {
+      "seed": 44,
+      "rule": "proportional",
+      "complaints": 63,
+      "stolen_paise": 374330000,
+      "accuracy": 0.9276,
+      "accuracy_one_payment": 0.9168,
+      "recoverable_paise": 256750330,
+      "recoverable_right": 0.8945,
+      "ms_median": 216.4868,
+      "ms_max": 1112.1803
+    }
+  ]
+}
