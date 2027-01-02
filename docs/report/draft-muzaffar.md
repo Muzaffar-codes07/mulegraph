@@ -1,6 +1,6 @@
 # Report draft: Muzaffar
 
-Draft for #88, following [outline-muzaffar.md](outline-muzaffar.md). Chapter 1 and Muzaffar's part of chapter 2 are here so far. Chapter 5 comes next, and chapters 7 and 8 wait for the final results. `[CHECK]` marks a figure that we have only from a news report and still have to confirm in the official document.
+Draft for #88, following [outline-muzaffar.md](outline-muzaffar.md). Chapter 1 and Muzaffar's parts of chapters 2 and 5 are here so far. Chapters 7 and 8 wait for the final results. `[CHECK]` marks a figure that we have only from a news report and still have to confirm in the official document. `[GAP]` marks a number that waits for a results file.
 
 ## Chapter 1: Introduction
 
@@ -179,6 +179,101 @@ These papers show that graphs can help to find laundered money, that good decisi
 - **From an alert to a freeze list.** They either find suspicious payments or trace stolen coins. We do both in one system, and check the trace against a known answer.
 
 We don't claim that nobody has ever done these things. We only read a small part of the research.
+
+## Chapter 5: Implementation (Muzaffar's part)
+
+Section numbers come when the three parts are put together. Saharsha covers the simulator, API and replay. Bhanu covers the web app, the two simpler methods and the sentences for the reasons.
+
+### 5.x Account features
+
+Every simulated hour, we describe each account that had a payment in the last 7 days with 18 numbers, called *features*. They fall into five groups:
+
+| Group | Examples |
+| --- | --- |
+| How much money moved | Payments and rupees in and out, over 24 hours and 7 days |
+| How fast it left | The share of today's money that went out again, and the usual wait between money coming in and money going out |
+| Who it dealt with | New senders today, different people paid, and the share of them at other banks |
+| Habits | The share of payments at night, and the share in round thousands |
+| The account itself | Its age, its longest quiet time before this week, and its balance compared with its usual balance |
+
+The most important rule here is that a feature may use only payments made up to that hour. In a simulation it is easy to look into the future by accident, and the results would then look better than they are. So the code throws away all later payments in its first step, and the rest of it never sees the full list.
+
+### 5.x Payment graph
+
+For the same hour, we build a graph from the payments of the last 7 days. Each account is a point, and there is one arrow from A to B if A paid B, however often. Each point carries the 18 features of its account.
+
+The graph also holds cash machines, because money that ends there is part of the pattern. They never get a place in the alert queue, since nobody can freeze a cash machine.
+
+### 5.x The model
+
+MuleGraph works in two steps.
+
+**Step 1: the graph network.** It has two GraphSAGE layers, so what it says about an account depends on accounts up to two payments away. Each layer has two halves. One takes the average of the accounts that paid this one, and the other takes the average of the accounts it paid. The result is 32 numbers that describe the account's surroundings.
+
+**Step 2: XGBoost.** This model builds many small decision trees, each one correcting the mistakes of those before it. It gets the 18 features and the 32 graph numbers, and returns one score between 0 and 1. A higher score means that the account looks more like a mule.
+
+The two steps learn from different days. The network trains on the first 60% of the training time, and XGBoost on the rest. We did this because a network describes the data it was trained on better than it describes new data. If XGBoost learned from the same days, it would trust the 32 numbers too much.
+
+Mules are rare, so a model could be right almost always by calling everybody honest. To prevent that, both steps give mules more weight during training, in proportion to how rare they are.
+
+The simpler per-account model uses the same XGBoost with the same settings, but without the 32 numbers. It also learns from all training days, because it has no network to train first.
+
+### 5.x Labels, and keeping the test fair
+
+**When is an account a mule?** From the moment its first stolen money arrives. Before that, a future mule has no label at all. Calling it a mule would be wrong, because it hasn't done anything yet. Calling it honest would teach the model that a freshly recruited account is normal. This has a cost: a method that flags a mule early gets no credit for it.
+
+**Which days are used for what?** Days 1–24 are for training, days 25–30 for choosing settings, and days 31–45 for the final test. The test days come last, as they would in real life.
+
+**Which gangs are used for what?** Each gang belongs to the part in which its first stolen money arrives, and no gang is in two parts. Otherwise a model could do well by remembering accounts it had seen before.
+
+Before we separated the gangs, we tried this on data where 350 accounts had been marked as mules at random, so there was nothing to learn. The model still scored 0.131 on the validation days, where a random guess gives 0.007, because it remembered the accounts. With separate gangs it scored 0.003, where a random guess gives 0.002. (The score is PR-AUC, which section 7.1 explains.)
+
+### 5.x Scoring and the alert queue
+
+All accounts are scored at every hour of the test days. An investigator can't look at thousands of scores, so each day has a queue with 50 places. The rule is:
+
+1. An account's place depends on its highest score so far that day.
+2. Accounts that were in the queue at the end of an earlier day are skipped, because someone has already seen them. So are accounts that were frozen or marked as a false alarm on an earlier day.
+3. At midnight the queue is closed, and a new one starts.
+
+The dashboard, the replay and the experiments all use the same code for this rule, so they can't disagree. In the experiments we also try smaller queues, because 50 places a day is generous for the number of mules in our data.
+
+### 5.x Reasons for an alert
+
+A score alone doesn't help an investigator. For each account in the queue, we work out how much each feature pushed its score up or down. The method is called SHAP [7], and XGBoost can calculate it by itself. We keep the five features that moved the score most, and Bhanu's templates turn them into sentences.
+
+The 32 graph numbers have no meaning that a person could read. We add their effects together and show them as one reason, such as "Connected to accounts that behave like mules". This is honest, but it's also a limit: the system can say *that* the surroundings mattered, but not *which* neighbour did.
+
+### 5.x Tracing
+
+When a victim reports a payment, the trace follows that money forward through the accounts. It stops at the time of the report, because later payments aren't known yet. It goes at most four payments beyond the first mule, and follows money that waited up to 7 days in an account. Money that was withdrawn in cash or spent in a shop counts as lost.
+
+Here is a small example, calculated with our own code. Mule A has ₹1,000 of its own. Mule B has nothing.
+
+| Time | What happens | First in, first out (FIFO) | Proportional |
+| --- | --- | --- | --- |
+| 10:00 | The victim pays A ₹50,000 | A holds ₹50,000 of stolen money | The same |
+| 10:20 | A pays B ₹30,000 | ₹29,000 of it is stolen | ₹29,411.76 of it is stolen |
+| 10:40 | B withdraws ₹10,000 in cash | ₹9,000 of it is stolen | ₹9,803.92 of it is stolen |
+| 13:00 | The victim reports it | Freeze ₹21,000 at A and ₹20,000 at B. ₹9,000 is lost | Freeze ₹20,588.24 at A and ₹19,607.84 at B. ₹9,803.92 is lost |
+
+With both rules, the three amounts add up to the stolen ₹50,000. The code works in whole paise, so nothing is lost by rounding. The amount to freeze is never more than the balance of the account.
+
+### 5.x Choices in the tracing
+
+In the example, FIFO says that the first ₹1,000 A sends is its own money, because it was there first. That is what the rule says, but it isn't always what happens. Our simulated mules pass on the stolen money first.
+
+We could have made the trace assume the same. It would then have scored better, but only because we had written the answer into the method. A real investigator doesn't know which money a mule meant to send. So we kept the plain rule and accepted the cost: some stolen money seems to have stayed with a mule when it had already moved on. `[GAP: how much this costs, from e3.json, after #210]`
+
+### 5.x What went wrong first
+
+**The network was worse than guessing.** Our first graph network scored 0.06 on the test days of a small dataset, where a random guess gives 0.09. We didn't notice at first. The full model still looked fine, because XGBoost did well with the 18 features alone.
+
+The cause was one feature: the longest quiet time of an account. Early in the data, nobody has been quiet for long yet, so this feature was 0 for everyone in training. We scaled each feature by dividing it by how much it varied. Here we divided by almost zero, and on later days the values became about a million. Now a feature that never varies in training isn't divided at all. We also added a test that checks the network by itself, and not only the full model.
+
+**Most test gangs were already finished.** At first we divided the gangs at random. On the full-size data, only 27 mules, from 6 gangs, then received their first stolen money during the test days. A result from 6 gangs would have been mostly luck. When we divided the gangs by the day they start, there were 104 mules from 23 gangs.
+
+Both mistakes had the same lesson for us: a number that looks reasonable can still be wrong, so each part has to be checked by itself.
 
 ## Sources
 
